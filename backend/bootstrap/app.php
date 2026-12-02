@@ -16,6 +16,12 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'idempotent' => \App\Http\Middleware\EnsureIdempotency::class,
         ]);
+
+        $middleware->redirectGuestsTo(
+            fn (Request $request) => $request->expectsJson() || $request->is('api/*')
+                ? null
+                : '/',
+        );
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(

@@ -36,11 +36,12 @@ class DashboardController extends Controller
             ->where('status', 'recorded')
             ->sum('amount_minor');
         $net = max(0, $gross - $refunded);
-        $days = max(1, $trip->start_date->diffInDays($trip->end_date) + 1);
+        $days = max(1, (int) $trip->start_date->startOfDay()->diffInDays($trip->end_date->startOfDay()) + 1);
         $today = Carbon::now($trip->timezone)->startOfDay();
+        $start = $trip->start_date->copy()->setTimezone($trip->timezone)->startOfDay();
         $dayNumber = 0;
-        if ($today->gte($trip->start_date)) {
-            $dayNumber = min($days, $trip->start_date->diffInDays($today) + 1);
+        if ($today->gte($start)) {
+            $dayNumber = min($days, (int) $start->diffInDays($today) + 1);
         }
 
         $balances = $this->balances->balances($trip);
