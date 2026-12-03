@@ -16,4 +16,16 @@ class ExampleTest extends TestCase
 
         $response->assertStatus(200);
     }
+
+    public function test_api_health_endpoint_checks_database_and_returns_ok(): void
+    {
+        $this->getJson('/api/v1/health')
+            ->assertOk()
+            ->assertJson([
+                'ok' => true,
+                'service' => 'Tracker API',
+                'db' => 'ok',
+            ])
+            ->assertJsonStructure(['ok', 'service', 'db', 'timestamp']);
+    }
 }

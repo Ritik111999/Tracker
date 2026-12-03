@@ -28,6 +28,9 @@ interface GoaSplitLocationNative {
   isTrackingRunning(): Promise<boolean>;
   startAlertAlarm(title: string, message: string): Promise<boolean>;
   stopAlertAlarm(): Promise<boolean>;
+  isLocationServicesEnabled(): Promise<boolean>;
+  openLocationSettings(): Promise<boolean>;
+  getCurrentDeviceLocation(): Promise<NativeLocationUpdate | null>;
   addListener(eventName: string): void;
   removeListeners(count: number): void;
 }
@@ -98,6 +101,9 @@ export async function startNativeForegroundTracking(
 }
 
 export async function stopNativeForegroundTracking(): Promise<void> {
+  if (Platform.OS === 'android' || !nativeModule) {
+    // noop check handled below
+  }
   if (Platform.OS !== 'android' || !nativeModule) {
     return;
   }
@@ -106,6 +112,52 @@ export async function stopNativeForegroundTracking(): Promise<void> {
   } catch {
     // Ignore stop failures
   }
+}
+
+export async function isAndroidLocationEnabled(): Promise<boolean> {
+  if (Platform.OS !== 'android') {
+    return true;
+  }
+  if (!nativeModule?.isLocationServicesEnabled) {
+    return true;
+  }
+  try {
+    return await nativeModule.isLocationServicesEnabled();
+  } catch {
+    return true;
+  }
+}
+
+export async function openDeviceLocationSettings(): Promise<void> {
+  if (Platform.OS === 'android' && nativeModule?.openLocationSettings) {
+    try {
+      await nativeModule.openLocationSettings();
+    } catch {
+      // Ignore settings launch error
+    }
+  }
+}
+
+export async function getReliableDeviceLocation(): Promise<{
+  latitude: number;
+  longitude: number;
+} | null> {
+  if (Platform.OS === 'android' && nativeModule?.getCurrentDeviceLocation) {
+    try {
+      const fix = await nativeModule.getCurrentDeviceLocation();
+      if (
+        fix &&
+        Number.isFinite(fix.latitude) &&
+        Number.isFinite(fix.longitude) &&
+        (fix.latitude !== 0 || fix.longitude !== 0)
+      ) {
+        return { latitude: fix.latitude, longitude: fix.longitude };
+      }
+    } catch {
+      // Fall through cleanly
+    }
+  }
+  return null;
 }
 
 export function subscribeNativeLocationUpdates(

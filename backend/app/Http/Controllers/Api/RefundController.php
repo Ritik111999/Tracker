@@ -52,8 +52,9 @@ class RefundController extends Controller
             'receipt' => ['sometimes', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:10240'],
         ]);
 
+        $privateDisk = (string) config('filesystems.private_disk', 'local');
         $path = $request->hasFile('receipt')
-            ? $request->file('receipt')->store('refunds/'.$trip->uuid, 'local')
+            ? $request->file('receipt')->store('refunds/'.$trip->uuid, $privateDisk)
             : null;
 
         $refund = $this->refunds->record($trip, $expense, $request->user(), $data, $path);
@@ -92,14 +93,33 @@ class RefundController extends Controller
         if ($refund->trip_id !== $trip->id) {
             abort(404);
         }
-        if (! $refund->receipt_path || ! Storage::disk('local')->exists($refund->receipt_path)) {
+        $disk = $this->resolveReceiptDisk($refund->receipt_path);
+        if (! $disk || ! $refund->receipt_path) {
             abort(404, 'No refund receipt is available.');
         }
 
-        return Storage::disk('local')->download($refund->receipt_path, 'refund-receipt-'.$refund->id, [
+        return Storage::disk($disk)->download($refund->receipt_path, 'refund-receipt-'.$refund->id, [
             'Cache-Control' => 'private, max-age=300',
             'X-Content-Type-Options' => 'nosniff',
         ]);
+    }
+
+    private function resolveReceiptDisk(?string $path): ?string
+    {
+        if (! $path) {
+            return null;
+        }
+
+        $configured = (string) config('filesystems.private_disk', 'local');
+        if (Storage::disk($configured)->exists($path)) {
+            return $configured;
+        }
+
+        if ($configured !== 'local' && Storage::disk('local')->exists($path)) {
+            return 'local';
+        }
+
+        return null;
     }
 
     private function assertExpense(Trip $trip, Expense $expense): void

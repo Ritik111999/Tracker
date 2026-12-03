@@ -43,14 +43,15 @@ class ReceiptService
         $hash = hash_file('sha256', $file->getRealPath());
         $path = sprintf('receipts/%s/%s.%s', $trip->uuid, (string) \Illuminate\Support\Str::uuid(), $extension);
 
-        Storage::disk('local')->put($path, file_get_contents($file->getRealPath()), 'private');
+        $disk = (string) config('filesystems.private_disk', 'local');
+        Storage::disk($disk)->put($path, file_get_contents($file->getRealPath()), 'private');
         [$width, $height] = $this->dimensions($file->getRealPath(), $mime);
 
         $receipt = Receipt::create([
             'trip_id' => $trip->id,
             'expense_id' => $expense?->id,
             'uploaded_by' => $actor->id,
-            'disk' => 'local',
+            'disk' => $disk,
             'path' => $path,
             'original_name' => mb_substr($file->getClientOriginalName(), 0, 255),
             'mime_type' => $mime,

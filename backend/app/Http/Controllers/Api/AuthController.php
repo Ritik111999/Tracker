@@ -102,11 +102,15 @@ class AuthController extends Controller
             }
         }
 
+        $publicDisk = (string) config('filesystems.public_disk', 'public');
         if ($request->hasFile('avatar')) {
             if ($user->avatar_path) {
-                Storage::disk('public')->delete($user->avatar_path);
+                Storage::disk($publicDisk)->delete($user->avatar_path);
             }
-            $data['avatar_path'] = $request->file('avatar')->store('avatars/'.$user->id, 'public');
+            $data['avatar_path'] = $request->file('avatar')->store('avatars/'.$user->id, [
+                'disk' => $publicDisk,
+                'visibility' => 'public',
+            ]);
         }
         unset($data['avatar']);
 

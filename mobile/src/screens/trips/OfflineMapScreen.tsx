@@ -20,28 +20,35 @@ import {
   ArrowUpDown,
   BellRing,
   Check,
-  ChevronDown,
-  ChevronUp,
   Compass,
   Download,
+  Flame,
+  Fuel,
   HardDriveDownload,
+  HeartPulse,
+  Landmark,
+  Layers,
   LocateFixed,
   MapPin,
-  Minus,
   Navigation,
   Phone,
   Plus,
   Radar,
+  Receipt,
   RefreshCw,
   Route,
-  Search,
+  Shield,
+  Square,
   Trash2,
   Users,
+  Utensils,
+  Wifi,
   WifiOff,
   X,
 } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AppState,
   Keyboard,
   PermissionsAndroid,
   Platform,
@@ -66,6 +73,12 @@ import {
   type MemberFilterMode,
   MembersLocationSheet,
 } from '../../components/maps/MapTrackingSheets';
+import { GoaRoutesAndFuelSheet } from '../../components/maps/GoaRoutesAndFuelSheet';
+import { MapLayersSheet } from '../../components/maps/MapLayersSheet';
+import {
+  type RoutePickTarget,
+  RoutePlannerSheet,
+} from '../../components/maps/RoutePlannerSheet';
 import {
   AppText,
   Avatar,
@@ -86,28 +99,50 @@ import { openMemberDialer } from '../../lib/phone';
 import {
   buildCirclePolygon,
   formatStopwatch,
+  getReliableDeviceLocation,
+  isAndroidLocationEnabled,
+  openDeviceLocationSettings,
+  subscribeNativeLocationUpdates,
 } from '../../lib/nativeLocation';
 import {
   type ComputedRoute,
+  computeNavigationProgress,
   distanceKm,
   emitLocationPicked,
   formatBytes,
   formatRouteDistance,
   formatRouteDuration,
-  getRouteBetweenPoints,
+  getMapStyleOption,
+  getRoutesBetweenPoints,
   inferDestinationCenter,
+  type MapStyleId,
+  type NearbyCategoryId,
+  type NearbyPoi,
   nearestOfflinePlace,
   OFFLINE_MAP_STYLE,
   OFFLINE_PLACES,
   OFFLINE_REGION_PRESETS,
   type OfflinePlace,
+  reverseGeocodeOnline,
   type RoutePoint,
   type RouteProfile,
+  searchNearbyCategoryOnline,
   searchOfflinePlaces,
   searchPlacesOnline,
   type SearchPlaceResult,
   toCoord,
 } from '../../lib/offlineMaps';
+import {
+  fetchFuelStationsAlongRouteOsm,
+  fetchLiveFuelStationsFromOsm,
+  type FuelStation,
+  type MapConnectivityMode,
+  mergeFuelStations,
+  readCachedFuelStations,
+  saveCachedFuelStations,
+  stationsAlongRoute,
+  VERIFIED_GOA_FUEL_STATIONS,
+} from '../../lib/goaFuelAndRoutes';
 import { useAuth } from '../../providers/AuthProvider';
 import { useOfflineQueue } from '../../providers/OfflineQueueProvider';
 import {
@@ -271,27 +306,119 @@ export function OfflineMapScreen({
   const [onlineResults, setOnlineResults] = useState<SearchPlaceResult[]>([]);
   const [searchingOnline, setSearchingOnline] = useState(false);
 
-  // Route state
+  // Route & navigation state
   const [routeProfile, setRouteProfile] = useState<RouteProfile>('driving');
+  const [routeOptions, setRouteOptions] = useState<ComputedRoute[]>([]);
+  const [selectedRouteIndex, setSelectedRouteIndex] = useState(0);
+  const [routeStops, setRouteStops] = useState<RoutePoint[]>([]);
   const [activeRoute, setActiveRoute] = useState<ComputedRoute | null>(null);
   const [routeLoading, setRouteLoading] = useState(false);
   const [stepsExpanded, setStepsExpanded] = useState(false);
   const [pickingOrigin, setPickingOrigin] = useState(false);
 
+  // Full Google-Maps features: map types, layer toggles, dropped pin, nearby explore & turn-by-turn HUD
+  const [mapStyleId, setMapStyleId] = useState<MapStyleId>('standard');
+  const [layersSheetOpen, setLayersSheetOpen] = useState(false);
+  const [showExpenses, setShowExpenses] = useState(true);
+  const [showMembers, setShowMembers] = useState(true);
+  const [showGeofences, setShowGeofences] = useState(true);
+  const [droppedPin, setDroppedPin] = useState<{
+    name: string;
+    subtitle: string;
+    latitude: number;
+    longitude: number;
+    loading: boolean;
+  } | null>(null);
+  const [exploreCategory, setExploreCategory] =
+    useState<NearbyCategoryId | null>(null);
+  const [explorePois, setExplorePois] = useState<NearbyPoi[]>([]);
+  const [exploreLoading, setExploreLoading] = useState(false);
+  const [selectedPoi, setSelectedPoi] = useState<NearbyPoi | null>(null);
+  const [isNavigating, setIsNavigating] = useState(false);
+  const [navStepIndex, setNavStepIndex] = useState(0);
+  const [navLiveCoord, setNavLiveCoord] = useState<{
+    latitude: number;
+    longitude: number;
+    heading?: number;
+    speedKmh?: number;
+  } | null>(null);
+  const [navFollowCamera, setNavFollowCamera] = useState(true);
+
   useEffect(() => {
-    if (Platform.OS === 'android') {
-      PermissionsAndroid.check(
-        PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
-      )
-        .then(granted => {
-          if (granted) {
-            setHasLocationPermission(true);
-            LocationManager.start();
-          }
-        })
-        .catch(() => undefined);
-    }
-  }, []);
+    let active = true;
+    const handleLocationUpdate = (pos: {
+      coords: { latitude: number; longitude: number };
+    }) => {
+      if (!active || !pos?.coords) return;
+      const { latitude, longitude } = pos.coords;
+      if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return;
+      if (latitude === 0 && longitude === 0) return;
+
+      const near = nearestOfflinePlace(latitude, longitude, 45);
+      setDeviceOrigin(prev => {
+        if (
+          prev &&
+          distanceKm(latitude, longitude, prev.latitude, prev.longitude) < 0.05
+        ) {
+          return prev;
+        }
+        return {
+          name:
+            prev?.name ||
+            (near
+              ? `${near.name} (Current)`
+              : `Current location (${latitude.toFixed(3)}, ${longitude.toFixed(3)})`),
+          latitude,
+          longitude,
+        };
+      });
+
+      if (
+        !initialCenteredOnDeviceRef.current &&
+        !focusExpenseId &&
+        toCoord(initialLatitude) === null &&
+        toCoord(initialLongitude) === null
+      ) {
+        initialCenteredOnDeviceRef.current = true;
+        cameraRef.current?.flyTo({
+          center: [longitude, latitude],
+          zoom: 12,
+          duration: 600,
+        });
+      }
+    };
+
+    const checkAndStartLocation = async () => {
+      if (Platform.OS === 'android') {
+        const fine = await PermissionsAndroid.check(
+          PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
+        ).catch(() => false);
+        const coarse = await PermissionsAndroid.check(
+          PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION,
+        ).catch(() => false);
+        if (!fine && !coarse) {
+          return;
+        }
+        setHasLocationPermission(true);
+        const enabled = await isAndroidLocationEnabled();
+        setLocationServicesDisabled(!enabled);
+        if (!enabled) {
+          return;
+        }
+      } else {
+        setHasLocationPermission(true);
+      }
+      LocationManager.start();
+      LocationManager.addListener(handleLocationUpdate);
+    };
+
+    checkAndStartLocation().catch(() => undefined);
+
+    return () => {
+      active = false;
+      LocationManager.removeListener(handleLocationUpdate);
+    };
+  }, [focusExpenseId, initialLatitude, initialLongitude]);
   const [offlineSheetOpen, setOfflineSheetOpen] = useState(false);
   const [packs, setPacks] = useState<PackEntry[]>([]);
   const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
@@ -304,6 +431,39 @@ export function OfflineMapScreen({
   const [membersSheetOpen, setMembersSheetOpen] = useState(false);
   const [journeySheetOpen, setJourneySheetOpen] = useState(false);
   const [geofencesSheetOpen, setGeofencesSheetOpen] = useState(false);
+  const [goaFuelSheetOpen, setGoaFuelSheetOpen] = useState(false);
+  const [routePlannerOpen, setRoutePlannerOpen] = useState(false);
+  const [plannerOriginDraft, setPlannerOriginDraft] =
+    useState<RoutePoint | null>(null);
+  const [plannerDestDraft, setPlannerDestDraft] =
+    useState<RoutePoint | null>(null);
+  const [plannerStopsDraft, setPlannerStopsDraft] = useState<RoutePoint[]>([]);
+  const [routePickTarget, setRoutePickTarget] =
+    useState<RoutePickTarget | null>(null);
+  const [routeFuelExpanded, setRouteFuelExpanded] = useState(false);
+  const [fetchingRouteFuel, setFetchingRouteFuel] = useState(false);
+
+  // Always start map in Online mode; user can switch to Offline anytime.
+  const [connectivityMode, setConnectivityMode] =
+    useState<MapConnectivityMode>('online');
+  const effectiveOnline =
+    connectivityMode === 'offline'
+      ? false
+      : connectivityMode === 'online'
+        ? true
+        : isOnline;
+  const [deviceOrigin, setDeviceOrigin] = useState<RoutePoint | null>(null);
+  const [locationServicesDisabled, setLocationServicesDisabled] =
+    useState(false);
+  const initialCenteredOnDeviceRef = useRef(false);
+  const [showCngStations, setShowCngStations] = useState(true);
+  const [showPetrolStations, setShowPetrolStations] = useState(true);
+  const [fuelStations, setFuelStations] = useState<FuelStation[]>(
+    VERIFIED_GOA_FUEL_STATIONS,
+  );
+  const [selectedFuelStation, setSelectedFuelStation] =
+    useState<FuelStation | null>(null);
+  const [refreshingStations, setRefreshingStations] = useState(false);
   const [memberFilterMode, setMemberFilterMode] =
     useState<MemberFilterMode>('all');
   const [selectedMemberIds, setSelectedMemberIds] = useState<number[]>([]);
@@ -398,9 +558,70 @@ export function OfflineMapScreen({
     };
   }, [loadOfflinePacks]);
 
+  // Load cached fuel stations + refresh live OpenStreetMap stations around Goa & current device area
+  const refreshLiveStations = useCallback(async (quiet = false) => {
+    setRefreshingStations(true);
+    try {
+      const queries: Array<Promise<FuelStation[]>> = [
+        fetchLiveFuelStationsFromOsm(),
+      ];
+      if (deviceOrigin) {
+        const pad = 0.25;
+        queries.push(
+          fetchLiveFuelStationsFromOsm([
+            deviceOrigin.longitude - pad,
+            deviceOrigin.latitude - pad,
+            deviceOrigin.longitude + pad,
+            deviceOrigin.latitude + pad,
+          ]),
+        );
+      }
+      const chunks = await Promise.all(queries);
+      const live = mergeFuelStations([], chunks.flat());
+      if (live.length > 0) {
+        setFuelStations(prev => {
+          const merged = mergeFuelStations(
+            mergeFuelStations(VERIFIED_GOA_FUEL_STATIONS, prev),
+            live,
+          );
+          saveCachedFuelStations(merged);
+          return merged;
+        });
+        if (!quiet) {
+          toast.show(
+            `Updated ${live.length} live OpenStreetMap CNG & petrol stations`,
+            'success',
+          );
+        }
+      } else if (!quiet) {
+        toast.show('Using verified & locally cached fuel stations.', 'info');
+      }
+    } finally {
+      setRefreshingStations(false);
+    }
+  }, [deviceOrigin, toast]);
+
+  useEffect(() => {
+    let active = true;
+    readCachedFuelStations().then(cached => {
+      if (active && cached.length > 0) {
+        setFuelStations(mergeFuelStations(VERIFIED_GOA_FUEL_STATIONS, cached));
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (effectiveOnline) {
+      refreshLiveStations(true);
+    }
+  }, [effectiveOnline, refreshLiveStations]);
+
   // Search online when query changes and online
   useEffect(() => {
-    if (!searchFocused || searchQuery.trim().length < 2 || !isOnline) {
+    if (!searchFocused || searchQuery.trim().length < 2 || !effectiveOnline) {
       setOnlineResults([]);
       setSearchingOnline(false);
       return;
@@ -409,18 +630,53 @@ export function OfflineMapScreen({
     let cancelled = false;
     setSearchingOnline(true);
     const timer = setTimeout(async () => {
-      const results = await searchPlacesOnline(searchQuery);
+      const results = await searchPlacesOnline(
+        searchQuery,
+        deviceOrigin?.latitude,
+        deviceOrigin?.longitude,
+      );
       if (!cancelled) {
         setOnlineResults(results);
         setSearchingOnline(false);
       }
-    }, 350);
+    }, 240);
 
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [isOnline, searchFocused, searchQuery]);
+  }, [
+    deviceOrigin?.latitude,
+    deviceOrigin?.longitude,
+    effectiveOnline,
+    searchFocused,
+    searchQuery,
+  ]);
+
+  const isFuelSearchQuery = useMemo(
+    () =>
+      /\b(petrol|cng|diesel|pump|fuel|hp|hpcl|bpcl|iocl|indian oil|bharat petroleum|shell|jio|nayara)\b/i.test(
+        searchQuery,
+      ),
+    [searchQuery],
+  );
+
+  const matchingFuelStations = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) {
+      return [];
+    }
+    return fuelStations
+      .filter(
+        station =>
+          station.name.toLowerCase().includes(q) ||
+          station.area.toLowerCase().includes(q) ||
+          station.brand.toLowerCase().includes(q) ||
+          (q.includes('cng') && station.hasCng) ||
+          (q.includes('petrol') && station.hasPetrol),
+      )
+      .slice(0, 6);
+  }, [fuelStations, searchQuery]);
 
   const offlinePlaceMatches = useMemo(
     () => searchOfflinePlaces(searchQuery),
@@ -467,35 +723,182 @@ export function OfflineMapScreen({
     });
   };
 
-  const resolveDefaultOrigin = async (dest: RoutePoint): Promise<RoutePoint> => {
-    try {
-      let hasPerm = hasLocationPermission;
-      if (Platform.OS === 'android' && !hasPerm) {
-        hasPerm = await PermissionsAndroid.check(
-          PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
-        );
-      }
-      if (hasPerm) {
-        LocationManager.start();
-        const pos = await LocationManager.getCurrentPosition();
-        if (pos?.coords) {
-          const dist = distanceKm(
-            pos.coords.latitude,
-            pos.coords.longitude,
-            dest.latitude,
-            dest.longitude,
-          );
-          if (dist > 0.05) {
-            return {
-              name: 'My location',
-              latitude: pos.coords.latitude,
-              longitude: pos.coords.longitude,
-            };
+  const fetchCurrentDevicePoint = useCallback(
+    async (requestPermissionIfMissing = false): Promise<RoutePoint | null> => {
+      try {
+        let hasPerm = hasLocationPermission;
+        if (Platform.OS === 'android') {
+          if (!hasPerm) {
+            const fine = await PermissionsAndroid.check(
+              PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
+            );
+            const coarse = await PermissionsAndroid.check(
+              PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION,
+            );
+            hasPerm = fine || coarse;
+          }
+          if (!hasPerm && requestPermissionIfMissing) {
+            const perms = await PermissionsAndroid.requestMultiple([
+              PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
+              PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION,
+            ]);
+            hasPerm =
+              perms[PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION] ===
+                PermissionsAndroid.RESULTS.GRANTED ||
+              perms[PermissionsAndroid.PERMISSIONS.ACCESS_COARSE_LOCATION] ===
+                PermissionsAndroid.RESULTS.GRANTED;
+          }
+          if (hasPerm) {
+            setHasLocationPermission(true);
+          } else {
+            return null;
+          }
+
+          const servicesOn = await isAndroidLocationEnabled();
+          setLocationServicesDisabled(!servicesOn);
+          if (!servicesOn) {
+            return null;
           }
         }
+
+        LocationManager.start();
+        const mlPromise = LocationManager.getCurrentPosition()
+          .then(pos =>
+            pos?.coords &&
+            Number.isFinite(pos.coords.latitude) &&
+            Number.isFinite(pos.coords.longitude)
+              ? {
+                  latitude: pos.coords.latitude,
+                  longitude: pos.coords.longitude,
+                }
+              : null,
+          )
+          .catch(() => null);
+
+        const nativePromise = getReliableDeviceLocation().catch(() => null);
+
+        const firstHit = await Promise.race([
+          nativePromise.then(loc => loc ?? mlPromise),
+          mlPromise.then(loc => loc ?? nativePromise),
+        ]);
+        const coords = firstHit ?? (await nativePromise) ?? (await mlPromise);
+
+        if (!coords) {
+          return deviceOrigin;
+        }
+
+        let label = deviceOrigin?.name ?? '';
+        const movedFar =
+          !deviceOrigin ||
+          distanceKm(
+            coords.latitude,
+            coords.longitude,
+            deviceOrigin.latitude,
+            deviceOrigin.longitude,
+          ) > 0.5;
+        if (!label || movedFar) {
+          const nearPlace = nearestOfflinePlace(
+            coords.latitude,
+            coords.longitude,
+            45,
+          );
+          label = nearPlace
+            ? `${nearPlace.name} (Current)`
+            : `Current location (${coords.latitude.toFixed(3)}, ${coords.longitude.toFixed(3)})`;
+        }
+
+        const resolved: RoutePoint = {
+          name: label,
+          latitude: coords.latitude,
+          longitude: coords.longitude,
+        };
+        setDeviceOrigin(resolved);
+
+        // Refine address asynchronously without blocking camera zoom or route origin
+        if (effectiveOnline && (movedFar || !label || label.startsWith('Current location'))) {
+          reverseGeocodeOnline(coords.latitude, coords.longitude)
+            .then(rev => {
+              if (!rev) return;
+              setDeviceOrigin(prev =>
+                prev &&
+                distanceKm(
+                  prev.latitude,
+                  prev.longitude,
+                  coords.latitude,
+                  coords.longitude,
+                ) < 0.5
+                  ? { ...prev, name: rev }
+                  : prev,
+              );
+            })
+            .catch(() => undefined);
+        }
+
+        return resolved;
+      } catch {
+        return deviceOrigin;
       }
-    } catch {
-      // Fall back to pinned expense or trip base
+    },
+    [deviceOrigin, effectiveOnline, hasLocationPermission],
+  );
+
+  // Resolve real device GPS on mount and center map on it when no pin override was passed
+  useEffect(() => {
+    let active = true;
+    fetchCurrentDevicePoint(false).then(point => {
+      if (!active || !point) {
+        return;
+      }
+      if (
+        !initialCenteredOnDeviceRef.current &&
+        !focusExpenseId &&
+        toCoord(initialLatitude) === null &&
+        toCoord(initialLongitude) === null
+      ) {
+        initialCenteredOnDeviceRef.current = true;
+        cameraRef.current?.flyTo({
+          center: [point.longitude, point.latitude],
+          zoom: 11.5,
+          duration: 600,
+        });
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [fetchCurrentDevicePoint, focusExpenseId, initialLatitude, initialLongitude]);
+
+  // Re-check device GPS automatically whenever app returns from Android settings
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', state => {
+      if (state === 'active') {
+        fetchCurrentDevicePoint(false).then(point => {
+          if (point && !initialCenteredOnDeviceRef.current) {
+            initialCenteredOnDeviceRef.current = true;
+            cameraRef.current?.flyTo({
+              center: [point.longitude, point.latitude],
+              zoom: 12,
+              duration: 600,
+            });
+          }
+        });
+      }
+    });
+    return () => sub.remove();
+  }, [fetchCurrentDevicePoint]);
+
+  const resolveDefaultOrigin = async (dest: RoutePoint): Promise<RoutePoint> => {
+    const gpsPoint = await fetchCurrentDevicePoint(true);
+    if (
+      gpsPoint &&
+      distanceKm(
+        gpsPoint.latitude,
+        gpsPoint.longitude,
+        dest.latitude,
+        dest.longitude,
+      ) > 0.05
+    ) {
+      return gpsPoint;
     }
 
     if (pinnedExpenses.length > 0) {
@@ -525,6 +928,11 @@ export function OfflineMapScreen({
     };
   };
 
+  const activeMapStyle = useMemo(
+    () => getMapStyleOption(mapStyleId).style,
+    [mapStyleId],
+  );
+
   const routeGeoJson = useMemo<GeoJSON.FeatureCollection | null>(() => {
     if (!activeRoute || activeRoute.coordinates.length < 2) {
       return null;
@@ -543,6 +951,26 @@ export function OfflineMapScreen({
       ],
     };
   }, [activeRoute]);
+
+  const altRoutesGeoJson = useMemo<GeoJSON.FeatureCollection | null>(() => {
+    const others = routeOptions.filter((_, idx) => idx !== selectedRouteIndex);
+    if (others.length === 0) {
+      return null;
+    }
+    return {
+      type: 'FeatureCollection',
+      features: others
+        .filter(r => r.coordinates.length >= 2)
+        .map((r, idx) => ({
+          type: 'Feature',
+          properties: { idx },
+          geometry: {
+            type: 'LineString',
+            coordinates: r.coordinates,
+          },
+        })),
+    };
+  }, [routeOptions, selectedRouteIndex]);
 
   const liveJourneyGeoJson = useMemo<GeoJSON.FeatureCollection | null>(() => {
     if (
@@ -610,28 +1038,303 @@ export function OfflineMapScreen({
     };
   }, [geofences]);
 
+  const routeFuelStops = useMemo(() => {
+    if (!activeRoute || activeRoute.coordinates.length < 2) {
+      return [];
+    }
+    return stationsAlongRoute(fuelStations, activeRoute.coordinates, 8);
+  }, [activeRoute, fuelStations]);
+
+  const filteredRouteFuelStops = useMemo(() => {
+    return routeFuelStops.filter(stop => {
+      if (showCngStations && stop.station.hasCng) return true;
+      if (showPetrolStations && stop.station.hasPetrol) return true;
+      return false;
+    });
+  }, [routeFuelStops, showCngStations, showPetrolStations]);
+
+  // Show fuel stations ONLY when a Start -> End route is active (never clutter idle map).
+  // Sample cleanly if > 70 stops so MapLibre renders CNG & Petrol evenly across long highways.
+  const visibleFuelStations = useMemo(() => {
+    if (!activeRoute) {
+      return [];
+    }
+    const all = filteredRouteFuelStops.map(stop => stop.station);
+    if (all.length <= 70) {
+      return all;
+    }
+    const cngStations = all.filter(s => s.hasCng).slice(0, 35);
+    const cngIds = new Set(cngStations.map(s => s.id));
+    const petrolOnly = all.filter(s => !cngIds.has(s.id));
+    const budget = 70 - cngStations.length;
+    const step = Math.max(1, Math.floor(petrolOnly.length / Math.max(1, budget)));
+    const sampledPetrol = petrolOnly
+      .filter((_, idx) => idx % step === 0)
+      .slice(0, budget);
+    return [...cngStations, ...sampledPetrol];
+  }, [activeRoute, filteredRouteFuelStops]);
+
+  // Live Turn-by-Turn Navigation progress & GPS listener
+  useEffect(() => {
+    if (!isNavigating || !activeRoute) {
+      return;
+    }
+    let mounted = true;
+    const initialLat =
+      navLiveCoord?.latitude ??
+      deviceOrigin?.latitude ??
+      activeRoute.origin.latitude;
+    const initialLng =
+      navLiveCoord?.longitude ??
+      deviceOrigin?.longitude ??
+      activeRoute.origin.longitude;
+    cameraRef.current?.flyTo({
+      center: [initialLng, initialLat],
+      zoom: 16,
+      pitch: 45,
+      duration: 600,
+    });
+
+    const unsubNative = subscribeNativeLocationUpdates(update => {
+      if (!mounted) return;
+      const speedKmh =
+        typeof update.speed === 'number' && update.speed >= 0
+          ? Math.round(update.speed * 3.6)
+          : undefined;
+      setNavLiveCoord({
+        latitude: update.latitude,
+        longitude: update.longitude,
+        speedKmh,
+      });
+      if (navFollowCamera) {
+        cameraRef.current?.flyTo({
+          center: [update.longitude, update.latitude],
+          zoom: 16,
+          pitch: 45,
+          duration: 450,
+        });
+      }
+    });
+
+    const interval = setInterval(() => {
+      if (!hasLocationPermission || locationServicesDisabled) return;
+      getReliableDeviceLocation()
+        .then(pos => {
+          if (!mounted || !pos) return;
+          setNavLiveCoord(prev => ({
+            latitude: pos.latitude,
+            longitude: pos.longitude,
+            speedKmh: prev?.speedKmh,
+          }));
+          if (navFollowCamera) {
+            cameraRef.current?.flyTo({
+              center: [pos.longitude, pos.latitude],
+              zoom: 16,
+              pitch: 45,
+              duration: 450,
+            });
+          }
+        })
+        .catch(() => undefined);
+    }, 3500);
+
+    return () => {
+      mounted = false;
+      unsubNative();
+      clearInterval(interval);
+    };
+  }, [
+    activeRoute,
+    deviceOrigin,
+    hasLocationPermission,
+    isNavigating,
+    locationServicesDisabled,
+    navFollowCamera,
+    navLiveCoord?.latitude,
+    navLiveCoord?.longitude,
+  ]);
+
+  const navProgress = useMemo(() => {
+    if (!isNavigating || !activeRoute) {
+      return null;
+    }
+    const lat =
+      navLiveCoord?.latitude ??
+      deviceOrigin?.latitude ??
+      activeRoute.origin.latitude;
+    const lng =
+      navLiveCoord?.longitude ??
+      deviceOrigin?.longitude ??
+      activeRoute.origin.longitude;
+    return computeNavigationProgress(lat, lng, activeRoute, navStepIndex);
+  }, [activeRoute, deviceOrigin, isNavigating, navLiveCoord, navStepIndex]);
+
+  useEffect(() => {
+    if (navProgress && navProgress.stepIndex !== navStepIndex) {
+      setNavStepIndex(navProgress.stepIndex);
+    }
+  }, [navProgress, navStepIndex]);
+
+  const nextCngAhead = useMemo(() => {
+    const cngStops = filteredRouteFuelStops.filter(s => s.station.hasCng);
+    if (cngStops.length === 0) return null;
+    if (!navLiveCoord) return cngStops[0];
+    let best = cngStops[0];
+    let bestDist = Infinity;
+    for (const stop of cngStops) {
+      const d = distanceKm(
+        navLiveCoord.latitude,
+        navLiveCoord.longitude,
+        stop.station.latitude,
+        stop.station.longitude,
+      );
+      if (d < bestDist) {
+        bestDist = d;
+        best = stop;
+      }
+    }
+    return best;
+  }, [filteredRouteFuelStops, navLiveCoord]);
+
+  const startNavigation = (routeToStart?: ComputedRoute) => {
+    const target = routeToStart ?? activeRoute;
+    if (!target) return;
+    setIsNavigating(true);
+    setNavStepIndex(0);
+    setNavFollowCamera(true);
+    setDroppedPin(null);
+    setSelectedFuelStation(null);
+    setSelectedPoi(null);
+    setSelectedExpenseId(null);
+    setSelectedMemberPin(null);
+    setSearchFocused(false);
+    setStepsExpanded(false);
+    toast.show('Turn-by-turn navigation started', 'info');
+  };
+
+  const stopNavigation = () => {
+    setIsNavigating(false);
+    setNavFollowCamera(false);
+    if (activeRoute) {
+      const bounds = getBoundsFromPoints(activeRoute.coordinates);
+      if (bounds) {
+        cameraRef.current?.fitBounds(bounds, {
+          pitch: 0,
+          bearing: 0,
+          padding: { top: 150, right: 55, bottom: 260, left: 55 },
+          duration: 500,
+        });
+      }
+    }
+  };
+
+  const handleSelectExploreCategory = async (category: NearbyCategoryId) => {
+    if (exploreCategory === category) {
+      setExploreCategory(null);
+      setExplorePois([]);
+      setSelectedPoi(null);
+      return;
+    }
+    if (!effectiveOnline) {
+      toast.show(
+        'Switch to Online mode to explore nearby places from OpenStreetMap',
+        'info',
+      );
+      return;
+    }
+    Keyboard.dismiss();
+    setSearchFocused(false);
+    setExploreCategory(category);
+    setExploreLoading(true);
+    setSelectedPoi(null);
+    try {
+      const centerLat =
+        droppedPin?.latitude ??
+        activeRoute?.destination.latitude ??
+        deviceOrigin?.latitude ??
+        initialRegion.center[1];
+      const centerLng =
+        droppedPin?.longitude ??
+        activeRoute?.destination.longitude ??
+        deviceOrigin?.longitude ??
+        initialRegion.center[0];
+      const results = await searchNearbyCategoryOnline(
+        category,
+        centerLat,
+        centerLng,
+      );
+      setExplorePois(results);
+      if (results.length > 0) {
+        flyToPoint(results[0].longitude, results[0].latitude, 13.5);
+        toast.show(`Found ${results.length} nearby ${category} spots`, 'info');
+      } else {
+        toast.show(`No nearby ${category} spots found in this area`, 'info');
+      }
+    } finally {
+      setExploreLoading(false);
+    }
+  };
+
   const startRouteTo = async (
     dest: RoutePoint,
     customOrigin?: RoutePoint,
     profileOverride?: RouteProfile,
+    customStops?: RoutePoint[],
   ) => {
     Keyboard.dismiss();
     setSearchFocused(false);
     setSelectedExpenseId(null);
+    setSelectedFuelStation(null);
+    setSelectedPoi(null);
+    setDroppedPin(null);
     setPickingOrigin(false);
     setRouteLoading(true);
     try {
-      const origin = customOrigin ?? activeRoute?.origin ?? (await resolveDefaultOrigin(dest));
+      const origin =
+        customOrigin ?? activeRoute?.origin ?? (await resolveDefaultOrigin(dest));
       const prof = profileOverride ?? routeProfile;
-      const computed = await getRouteBetweenPoints(origin, dest, prof, isOnline);
-      setActiveRoute(computed);
+      const stopsToUse = customStops ?? routeStops;
+      const computedList = await getRoutesBetweenPoints(
+        origin,
+        dest,
+        prof,
+        effectiveOnline,
+        stopsToUse,
+      );
+      const primary = computedList[0];
+      setRouteOptions(computedList);
+      setSelectedRouteIndex(0);
+      setRouteStops(stopsToUse);
+      setActiveRoute(primary);
+      setPlannerOriginDraft(origin);
+      setPlannerDestDraft(dest);
+      setPlannerStopsDraft(stopsToUse);
+      setIsNavigating(false);
+      setNavStepIndex(0);
       setStepsExpanded(false);
-      const bounds = getBoundsFromPoints(computed.coordinates);
+      setRouteFuelExpanded(false);
+      const bounds = getBoundsFromPoints(primary.coordinates);
       if (bounds) {
         cameraRef.current?.fitBounds(bounds, {
           padding: { top: 150, right: 55, bottom: 260, left: 55 },
           duration: 650,
         });
+      }
+
+      if (effectiveOnline) {
+        setFetchingRouteFuel(true);
+        fetchFuelStationsAlongRouteOsm(primary.coordinates, batch => {
+          setFuelStations(prev => {
+            const merged = mergeFuelStations(
+              mergeFuelStations(VERIFIED_GOA_FUEL_STATIONS, prev),
+              batch,
+            );
+            saveCachedFuelStations(merged);
+            return merged;
+          });
+        })
+          .catch(() => undefined)
+          .finally(() => setFetchingRouteFuel(false));
       }
     } catch {
       toast.show('Could not calculate route to this location.', 'error');
@@ -640,8 +1343,57 @@ export function OfflineMapScreen({
     }
   };
 
+  const addStopToActiveRoute = (stop: RoutePoint) => {
+    if (!activeRoute) {
+      startRouteTo(stop);
+      return;
+    }
+    const alreadyExists = routeStops.some(
+      s => distanceKm(s.latitude, s.longitude, stop.latitude, stop.longitude) < 0.05,
+    );
+    if (alreadyExists) {
+      toast.show(`${stop.name} is already added as a stop`, 'info');
+      return;
+    }
+    if (routeStops.length >= 4) {
+      toast.show('Maximum 4 stops supported per route', 'info');
+      return;
+    }
+    const nextStops = [...routeStops, stop];
+    toast.show(`Added stop: ${stop.name}`, 'success');
+    startRouteTo(
+      activeRoute.destination,
+      activeRoute.origin,
+      routeProfile,
+      nextStops,
+    );
+  };
+
+  const selectAlternativeRoute = (index: number) => {
+    const chosen = routeOptions[index];
+    if (!chosen) return;
+    setSelectedRouteIndex(index);
+    setActiveRoute(chosen);
+    setNavStepIndex(0);
+    const bounds = getBoundsFromPoints(chosen.coordinates);
+    if (bounds) {
+      cameraRef.current?.fitBounds(bounds, {
+        padding: { top: 150, right: 55, bottom: 260, left: 55 },
+        duration: 450,
+      });
+    }
+  };
+
   const clearRoute = () => {
+    setIsNavigating(false);
+    setNavFollowCamera(false);
+    setNavStepIndex(0);
     setActiveRoute(null);
+    setRouteOptions([]);
+    setSelectedRouteIndex(0);
+    setRouteStops([]);
+    setSelectedFuelStation(null);
+    setRouteFuelExpanded(false);
     setStepsExpanded(false);
     setPickingOrigin(false);
   };
@@ -668,6 +1420,35 @@ export function OfflineMapScreen({
       return;
     }
 
+    if (routePickTarget) {
+      const nearest = nearestOfflinePlace(lat, lng, 10);
+      const picked: RoutePoint = {
+        name: nearest
+          ? nearest.name
+          : routePickTarget === 'origin'
+            ? 'Pinned start'
+            : routePickTarget === 'destination'
+              ? 'Pinned destination'
+              : `Stop ${routePickTarget.stopIndex + 1}`,
+        latitude: lat,
+        longitude: lng,
+      };
+      if (routePickTarget === 'origin') {
+        setPlannerOriginDraft(picked);
+      } else if (routePickTarget === 'destination') {
+        setPlannerDestDraft(picked);
+      } else {
+        setPlannerStopsDraft(prev => {
+          const next = [...prev];
+          next[routePickTarget.stopIndex] = picked;
+          return next;
+        });
+      }
+      setRoutePickTarget(null);
+      setRoutePlannerOpen(true);
+      return;
+    }
+
     if (pickingOrigin && activeRoute) {
       const nearest = nearestOfflinePlace(lat, lng, 10);
       const newOrigin: RoutePoint = {
@@ -679,8 +1460,44 @@ export function OfflineMapScreen({
       return;
     }
 
+    if (isNavigating) {
+      setNavFollowCamera(false);
+      return;
+    }
+
     setSelectedExpenseId(null);
     setSelectedMemberPin(null);
+    setSelectedFuelStation(null);
+    setSelectedPoi(null);
+
+    const nearest = nearestOfflinePlace(lat, lng, 35);
+    const fallbackName = nearest ? `Near ${nearest.name}` : 'Dropped pin';
+    setDroppedPin({
+      name: fallbackName,
+      subtitle: `${lat.toFixed(4)}, ${lng.toFixed(4)}`,
+      latitude: lat,
+      longitude: lng,
+      loading: effectiveOnline,
+    });
+    if (effectiveOnline) {
+      reverseGeocodeOnline(lat, lng)
+        .then(addr => {
+          if (!addr) return;
+          setDroppedPin(prev =>
+            prev &&
+              Math.abs(prev.latitude - lat) < 0.0001 &&
+              Math.abs(prev.longitude - lng) < 0.0001
+              ? { ...prev, name: addr, loading: false }
+              : prev,
+          );
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          setDroppedPin(prev =>
+            prev ? { ...prev, loading: false } : prev,
+          );
+        });
+    }
   };
 
   const selectOfflinePlace = (place: OfflinePlace) => {
@@ -759,12 +1576,19 @@ export function OfflineMapScreen({
       return;
     }
 
+    if (matchingFuelStations.length > 0) {
+      const station = matchingFuelStations[0];
+      setSelectedFuelStation(station);
+      flyToPoint(station.longitude, station.latitude, 15);
+      return;
+    }
+
     if (onlineResults.length > 0) {
       selectSearchResult(onlineResults[0]);
       return;
     }
 
-    if (isOnline && q.length >= 2) {
+    if (effectiveOnline && q.length >= 2) {
       setSearchingOnline(true);
       const fetched = await searchPlacesOnline(q);
       setSearchingOnline(false);
@@ -776,20 +1600,6 @@ export function OfflineMapScreen({
     }
 
     toast.show('No matching location found offline or online.', 'info');
-  };
-
-  const adjustZoom = async (delta: number) => {
-    try {
-      const currentZoom = await mapRef.current?.getZoom();
-      if (typeof currentZoom === 'number') {
-        cameraRef.current?.zoomTo(
-          Math.max(2, Math.min(18, currentZoom + delta)),
-          { duration: 250 },
-        );
-      }
-    } catch {
-      // Ignore zoom error
-    }
   };
 
   const fitExpensePins = () => {
@@ -819,38 +1629,52 @@ export function OfflineMapScreen({
   };
 
   const centerOnUserLocation = async () => {
-    try {
-      if (Platform.OS === 'android') {
-        const granted = await PermissionsAndroid.request(
-          PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
-        );
-        if (granted !== PermissionsAndroid.RESULTS.GRANTED) {
-          toast.show('Location permission is needed to find you on the map.', 'info');
-          return;
+    const enabled = await isAndroidLocationEnabled();
+    setLocationServicesDisabled(!enabled);
+    if (!enabled) {
+      toast.show('Phone Location (GPS) is OFF — opening Location settings', 'info');
+      await openDeviceLocationSettings();
+      return;
+    }
+
+    if (deviceOrigin) {
+      flyToPoint(deviceOrigin.longitude, deviceOrigin.latitude, 15);
+      if (isPickMode) {
+        setPickedLat(deviceOrigin.latitude);
+        setPickedLng(deviceOrigin.longitude);
+        if (!pickedLabel.trim()) {
+          setPickedLabel(deviceOrigin.name);
         }
       }
-      setHasLocationPermission(true);
-      LocationManager.start();
-      const pos = await LocationManager.getCurrentPosition();
-      if (pos?.coords) {
-        flyToPoint(pos.coords.longitude, pos.coords.latitude, 14.5);
-        if (isPickMode) {
-          setPickedLat(pos.coords.latitude);
-          setPickedLng(pos.coords.longitude);
-          const nearest = nearestOfflinePlace(
-            pos.coords.latitude,
-            pos.coords.longitude,
-            8,
-          );
-          if (!pickedLabel.trim()) {
-            setPickedLabel(nearest ? nearest.name : 'Current location');
-          }
-        }
-      } else {
-        toast.show('Waiting for GPS signal...', 'info');
+    } else {
+      toast.show('Getting your current GPS location...', 'info');
+    }
+
+    const point = await fetchCurrentDevicePoint(true);
+    if (point) {
+      const shifted =
+        !deviceOrigin ||
+        distanceKm(
+          deviceOrigin.latitude,
+          deviceOrigin.longitude,
+          point.latitude,
+          point.longitude,
+        ) > 0.08;
+      if (shifted || !deviceOrigin) {
+        flyToPoint(point.longitude, point.latitude, 15);
       }
-    } catch {
-      toast.show('Could not access device location.', 'info');
+      if (isPickMode) {
+        setPickedLat(point.latitude);
+        setPickedLng(point.longitude);
+        if (!pickedLabel.trim()) {
+          setPickedLabel(point.name);
+        }
+      }
+    } else if (!deviceOrigin) {
+      toast.show(
+        'Allow Location permission and step near window/sky for a GPS fix.',
+        'info',
+      );
     }
   };
 
@@ -1002,7 +1826,7 @@ export function OfflineMapScreen({
         compass
         compassPosition={{ top: insets.top + 132, right: 16 }}
         logo={false}
-        mapStyle={OFFLINE_MAP_STYLE}
+        mapStyle={activeMapStyle as any}
         onPress={handleMapPress}
         scaleBar
         style={styles.map}
@@ -1014,9 +1838,11 @@ export function OfflineMapScreen({
           minZoom={2}
         />
 
-        {hasLocationPermission ? <UserLocation animated accuracy /> : null}
+        {hasLocationPermission && !locationServicesDisabled ? (
+          <UserLocation animated accuracy />
+        ) : null}
 
-        {geofencesGeoJson ? (
+        {showGeofences && geofencesGeoJson ? (
           <GeoJSONSource id="geofences-source" data={geofencesGeoJson}>
             <Layer
               id="geofences-fill"
@@ -1076,37 +1902,39 @@ export function OfflineMapScreen({
           </GeoJSONSource>
         ) : null}
 
-        {geofences
-          .filter(g => g.is_active)
-          .map(fence => (
-            <Marker
-              key={`fence-${fence.id}`}
-              id={`fence-${fence.id}`}
-              lngLat={[fence.longitude, fence.latitude]}
-              anchor="center"
-              onPress={() => {
-                flyToPoint(fence.longitude, fence.latitude, 14.5);
-                setGeofencesSheetOpen(true);
-              }}
-            >
-              <View
-                style={[
-                  styles.geofenceBadge,
-                  {
-                    backgroundColor: theme.colors.surface,
-                    borderColor: theme.colors.info,
-                  },
-                ]}
+        {showGeofences
+          ? geofences
+            .filter(g => g.is_active)
+            .map(fence => (
+              <Marker
+                key={`fence-${fence.id}`}
+                id={`fence-${fence.id}`}
+                lngLat={[fence.longitude, fence.latitude]}
+                anchor="center"
+                onPress={() => {
+                  flyToPoint(fence.longitude, fence.latitude, 14.5);
+                  setGeofencesSheetOpen(true);
+                }}
               >
-                <Radar color={theme.colors.info} size={12} />
-                <AppText variant="caption" numberOfLines={1}>
-                  {fence.name}
-                </AppText>
-              </View>
-            </Marker>
-          ))}
+                <View
+                  style={[
+                    styles.geofenceBadge,
+                    {
+                      backgroundColor: theme.colors.surface,
+                      borderColor: theme.colors.info,
+                    },
+                  ]}
+                >
+                  <Radar color={theme.colors.info} size={12} />
+                  <AppText variant="caption" numberOfLines={1}>
+                    {fence.name}
+                  </AppText>
+                </View>
+              </Marker>
+            ))
+          : null}
 
-        {visibleSharingMembers.map(member => (
+        {(showMembers ? visibleSharingMembers : []).map(member => (
           <Marker
             key={`member-${member.member_id}`}
             id={`member-${member.member_id}`}
@@ -1114,6 +1942,7 @@ export function OfflineMapScreen({
             anchor="bottom"
             onPress={() => {
               setSelectedExpenseId(null);
+              setSelectedFuelStation(null);
               setSelectedMemberPin(member);
               flyToPoint(
                 member.longitude as number,
@@ -1155,6 +1984,31 @@ export function OfflineMapScreen({
           </Marker>
         ))}
 
+        {altRoutesGeoJson ? (
+          <GeoJSONSource id="alt-routes-source" data={altRoutesGeoJson}>
+            <Layer
+              id="alt-routes-casing"
+              type="line"
+              layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+              paint={{
+                'line-color': '#64748B',
+                'line-width': 7,
+                'line-opacity': 0.55,
+              }}
+            />
+            <Layer
+              id="alt-routes-line"
+              type="line"
+              layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+              paint={{
+                'line-color': '#CBD5E1',
+                'line-width': 4.5,
+                'line-opacity': 0.9,
+              }}
+            />
+          </GeoJSONSource>
+        ) : null}
+
         {routeGeoJson ? (
           <GeoJSONSource id="route-source" data={routeGeoJson}>
             <Layer
@@ -1162,9 +2016,10 @@ export function OfflineMapScreen({
               type="line"
               layout={{ 'line-cap': 'round', 'line-join': 'round' }}
               paint={{
-                'line-color': '#FFFFFF',
-                'line-width': 8,
-                'line-opacity': 0.9,
+                'line-color':
+                  activeRoute?.source === 'offline' ? '#4338CA' : '#1557B0',
+                'line-width': 9,
+                'line-opacity': 0.95,
               }}
             />
             <Layer
@@ -1173,10 +2028,8 @@ export function OfflineMapScreen({
               layout={{ 'line-cap': 'round', 'line-join': 'round' }}
               paint={{
                 'line-color':
-                  activeRoute?.source === 'offline'
-                    ? theme.colors.secondary
-                    : theme.colors.primary,
-                'line-width': 5,
+                  activeRoute?.source === 'offline' ? '#6366F1' : '#1A73E8',
+                'line-width': 6,
                 ...(activeRoute?.source === 'offline'
                   ? { 'line-dasharray': [2, 1.5] }
                   : {}),
@@ -1203,6 +2056,25 @@ export function OfflineMapScreen({
                 </AppText>
               </View>
             </Marker>
+            {(activeRoute.stops ?? []).map((stop, idx) => (
+              <Marker
+                key={`route-stop-${idx}`}
+                id={`route-stop-${idx}`}
+                lngLat={[stop.longitude, stop.latitude]}
+                anchor="center"
+              >
+                <View
+                  style={[
+                    styles.routeEndpoint,
+                    { backgroundColor: '#D97706' },
+                  ]}
+                >
+                  <AppText variant="caption" color="#FFFFFF">
+                    {idx + 1}
+                  </AppText>
+                </View>
+              </Marker>
+            ))}
             <Marker
               id="route-destination"
               lngLat={[
@@ -1225,38 +2097,38 @@ export function OfflineMapScreen({
           </>
         ) : null}
 
-        {showLandmarks
+        {showLandmarks && !activeRoute && !isNavigating
           ? OFFLINE_PLACES.map(place => (
-              <Marker
-                key={place.id}
-                id={`place-${place.id}`}
-                lngLat={[place.longitude, place.latitude]}
-                anchor="bottom"
-                onPress={() => selectOfflinePlace(place)}
+            <Marker
+              key={place.id}
+              id={`place-${place.id}`}
+              lngLat={[place.longitude, place.latitude]}
+              anchor="bottom"
+              onPress={() => selectOfflinePlace(place)}
+            >
+              <View
+                style={[
+                  styles.landmarkPin,
+                  {
+                    backgroundColor: theme.colors.surface,
+                    borderColor: theme.colors.borderStrong,
+                  },
+                ]}
               >
-                <View
-                  style={[
-                    styles.landmarkPin,
-                    {
-                      backgroundColor: theme.colors.surface,
-                      borderColor: theme.colors.borderStrong,
-                    },
-                  ]}
+                <MapPin color={theme.colors.secondary} size={13} />
+                <AppText
+                  variant="caption"
+                  numberOfLines={1}
+                  style={{ maxWidth: 96 }}
                 >
-                  <MapPin color={theme.colors.secondary} size={13} />
-                  <AppText
-                    variant="caption"
-                    numberOfLines={1}
-                    style={{ maxWidth: 96 }}
-                  >
-                    {place.name}
-                  </AppText>
-                </View>
-              </Marker>
-            ))
+                  {place.name}
+                </AppText>
+              </View>
+            </Marker>
+          ))
           : null}
 
-        {pinnedExpenses.map(({ expense, lat, lng }) => {
+        {(showExpenses ? pinnedExpenses : []).map(({ expense, lat, lng }) => {
           const isSelected = expense.id === selectedExpenseId;
           return (
             <Marker
@@ -1271,6 +2143,8 @@ export function OfflineMapScreen({
                   setPickedLng(lng);
                   setPickedLabel(expense.location_name || expense.title);
                 } else {
+                  setSelectedFuelStation(null);
+                  setSelectedMemberPin(null);
                   setSelectedExpenseId(expense.id);
                   flyToPoint(lng, lat, 14.5);
                 }
@@ -1295,6 +2169,110 @@ export function OfflineMapScreen({
           );
         })}
 
+        {!isPickMode
+          ? visibleFuelStations.map(station => {
+            const isSelected = selectedFuelStation?.id === station.id;
+            const isCng = station.hasCng;
+            const bg = isCng ? '#059669' : '#D97706';
+            return (
+              <Marker
+                key={`fuel-${station.id}`}
+                id={`fuel-${station.id}`}
+                lngLat={[station.longitude, station.latitude]}
+                anchor="center"
+                onPress={() => {
+                  setSearchFocused(false);
+                  setSelectedExpenseId(null);
+                  setSelectedMemberPin(null);
+                  setSelectedFuelStation(station);
+                  flyToPoint(station.longitude, station.latitude, 14.5);
+                }}
+              >
+                <View
+                  style={[
+                    isSelected ? styles.fuelPin : styles.fuelCirclePin,
+                    {
+                      backgroundColor: bg,
+                      borderColor: isSelected ? '#111827' : '#FFFFFF',
+                      borderWidth: isSelected ? 2.5 : 1.5,
+                    },
+                  ]}
+                >
+                  {isCng ? (
+                    <Flame color="#FFFFFF" size={12} />
+                  ) : (
+                    <Fuel color="#FFFFFF" size={12} />
+                  )}
+                  {isSelected ? (
+                    <AppText variant="caption" color="#FFFFFF" numberOfLines={1}>
+                      {isCng ? 'CNG' : 'Petrol'}
+                    </AppText>
+                  ) : null}
+                </View>
+              </Marker>
+            );
+          })
+          : null}
+
+        {!isPickMode && !isNavigating
+          ? explorePois.map(poi => {
+            const isSelected = selectedPoi?.id === poi.id;
+            return (
+              <Marker
+                key={poi.id}
+                id={poi.id}
+                lngLat={[poi.longitude, poi.latitude]}
+                anchor="bottom"
+                onPress={() => {
+                  setSearchFocused(false);
+                  setDroppedPin(null);
+                  setSelectedExpenseId(null);
+                  setSelectedMemberPin(null);
+                  setSelectedFuelStation(null);
+                  setSelectedPoi(poi);
+                  flyToPoint(poi.longitude, poi.latitude, 15);
+                }}
+              >
+                <View
+                  style={[
+                    styles.fuelPin,
+                    {
+                      backgroundColor: '#0EA5E9',
+                      borderColor: isSelected ? '#111827' : '#FFFFFF',
+                      borderWidth: isSelected ? 2.5 : 1.5,
+                    },
+                  ]}
+                >
+                  <MapPin color="#FFFFFF" size={11} />
+                  <AppText variant="caption" color="#FFFFFF" numberOfLines={1} style={{ maxWidth: 88 }}>
+                    {poi.name}
+                  </AppText>
+                </View>
+              </Marker>
+            );
+          })
+          : null}
+
+        {droppedPin && !isPickMode ? (
+          <Marker
+            id="dropped-pin"
+            lngLat={[droppedPin.longitude, droppedPin.latitude]}
+            anchor="bottom"
+          >
+            <View
+              style={[
+                styles.pickedPin,
+                {
+                  backgroundColor: '#E11D48',
+                  borderColor: '#FFFFFF',
+                },
+              ]}
+            >
+              <MapPin color="#FFFFFF" size={18} />
+            </View>
+          </Marker>
+        ) : null}
+
         {isPickMode && pickedLat !== null && pickedLng !== null ? (
           <Marker
             id="picked-pin"
@@ -1316,257 +2294,519 @@ export function OfflineMapScreen({
         ) : null}
       </Map>
 
-      {/* Top overlay: Header + Search */}
+      {/* Top overlay: Turn-by-Turn Navigation HUD OR Header + Search */}
       <View
         pointerEvents="box-none"
         style={[styles.topOverlay, { paddingTop: insets.top + 8 }]}
       >
-        <View style={styles.headerRow}>
-          <IconButton
-            accessibilityLabel="Go back"
-            icon={ArrowLeft}
-            onPress={() => navigation.goBack()}
-            variant="surface"
-          />
+        {isNavigating && navProgress && activeRoute ? (
+          <View
+            style={{
+              backgroundColor: '#065F46',
+              borderRadius: 16,
+              padding: 14,
+              gap: 8,
+              elevation: 6,
+              shadowColor: '#000',
+              shadowOffset: { width: 0, height: 3 },
+              shadowOpacity: 0.3,
+              shadowRadius: 6,
+            }}
+          >
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 10,
+              }}
+            >
+              <View
+                style={{
+                  width: 42,
+                  height: 42,
+                  borderRadius: 12,
+                  backgroundColor: '#047857',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <Navigation color="#FFFFFF" size={22} />
+              </View>
+              <View style={{ flex: 1, gap: 2 }}>
+                <AppText variant="caption" color="#A7F3D0">
+                  {navProgress.arrived
+                    ? 'Arriving at destination'
+                    : `In ${formatRouteDistance(navProgress.distanceToManeuverMeters)}`}
+                </AppText>
+                <AppText variant="subheading" color="#FFFFFF" numberOfLines={2}>
+                  {navProgress.currentStep.instruction}
+                </AppText>
+              </View>
+              {navLiveCoord?.speedKmh !== undefined ? (
+                <View
+                  style={{
+                    backgroundColor: '#047857',
+                    borderRadius: 10,
+                    paddingHorizontal: 8,
+                    paddingVertical: 6,
+                    alignItems: 'center',
+                  }}
+                >
+                  <AppText variant="bodyStrong" color="#FFFFFF">
+                    {navLiveCoord.speedKmh}
+                  </AppText>
+                  <AppText variant="caption" color="#A7F3D0">
+                    km/h
+                  </AppText>
+                </View>
+              ) : null}
+            </View>
+
+            {navProgress.nextStep ? (
+              <AppText variant="caption" color="#D1FAE5" numberOfLines={1}>
+                Then: {navProgress.nextStep.instruction}
+              </AppText>
+            ) : null}
+
+            {nextCngAhead ? (
+              <Pressable
+                onPress={() => {
+                  setSelectedFuelStation(nextCngAhead.station);
+                  flyToPoint(
+                    nextCngAhead.station.longitude,
+                    nextCngAhead.station.latitude,
+                    15,
+                  );
+                }}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 6,
+                  backgroundColor: '#047857',
+                  borderRadius: 10,
+                  paddingHorizontal: 10,
+                  paddingVertical: 6,
+                }}
+              >
+                <Flame color="#6EE7B7" size={14} />
+                <AppText
+                  variant="caption"
+                  color="#ECFDF5"
+                  numberOfLines={1}
+                  style={{ flex: 1 }}
+                >
+                  Next CNG: {nextCngAhead.station.name} (at{' '}
+                  {nextCngAhead.kmAlongRoute} km)
+                </AppText>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : activeRoute && !isPickMode ? (
           <View
             style={[
-              styles.headerTitleBox,
-              {
-                backgroundColor: theme.colors.surface,
-                borderColor: theme.colors.border,
-              },
+              styles.googleDirectionsHeader,
+              { backgroundColor: '#FFFFFF' },
             ]}
           >
-            <AppText variant="bodyStrong" numberOfLines={1}>
-              {isPickMode ? 'Pick location' : 'Offline trip map'}
-            </AppText>
-            <AppText variant="caption" color={theme.colors.textMuted} numberOfLines={1}>
-              {trip?.name ?? 'Trip'} · {pinnedExpenses.length} pin
-              {pinnedExpenses.length === 1 ? '' : 's'}
-            </AppText>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <IconButton
+                accessibilityLabel="Close route"
+                icon={ArrowLeft}
+                size={18}
+                variant="plain"
+                onPress={clearRoute}
+              />
+
+              <Pressable
+                onPress={() => {
+                  setPlannerOriginDraft(activeRoute.origin);
+                  setPlannerDestDraft(activeRoute.destination);
+                  setPlannerStopsDraft(activeRoute.stops ?? []);
+                  setRoutePlannerOpen(true);
+                }}
+                style={{ flex: 1, gap: 5 }}
+              >
+                <View style={styles.directionsFieldBox}>
+                  <View
+                    style={{
+                      width: 9,
+                      height: 9,
+                      borderRadius: 5,
+                      backgroundColor: '#1A73E8',
+                    }}
+                  />
+                  <AppText variant="small" numberOfLines={1} style={{ flex: 1 }}>
+                    {activeRoute.origin.name}
+                  </AppText>
+                  {(activeRoute.stops?.length ?? 0) > 0 ? (
+                    <Badge
+                      label={`+${activeRoute.stops?.length} stop`}
+                      tone="warning"
+                    />
+                  ) : null}
+                </View>
+
+                <View style={styles.directionsFieldBox}>
+                  <MapPin color="#DC2626" size={13} />
+                  <AppText variant="smallStrong" numberOfLines={1} style={{ flex: 1 }}>
+                    {activeRoute.destination.name}
+                  </AppText>
+                </View>
+              </Pressable>
+
+              <IconButton
+                accessibilityLabel="Swap origin and destination"
+                icon={ArrowUpDown}
+                size={17}
+                variant="plain"
+                onPress={() =>
+                  startRouteTo(
+                    activeRoute.origin,
+                    activeRoute.destination,
+                    routeProfile,
+                    [...routeStops].reverse(),
+                  )
+                }
+              />
+            </View>
+
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                borderTopColor: '#F1F5F9',
+                borderTopWidth: 1,
+                paddingTop: 8,
+                gap: 4,
+              }}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2, flexShrink: 0 }}>
+                {(
+                  [
+                    { key: 'driving', label: 'Drive' },
+                    { key: 'bike', label: 'Bike' },
+                    { key: 'walking', label: 'Walk' },
+                  ] as const
+                ).map(mode => {
+                  const active = routeProfile === mode.key;
+                  return (
+                    <Pressable
+                      key={mode.key}
+                      onPress={() => {
+                        setRouteProfile(mode.key);
+                        startRouteTo(
+                          activeRoute.destination,
+                          activeRoute.origin,
+                          mode.key,
+                        );
+                      }}
+                      style={{
+                        paddingHorizontal: 8,
+                        paddingVertical: 5,
+                        borderRadius: 999,
+                        backgroundColor: active ? '#E8F0FE' : 'transparent',
+                      }}
+                    >
+                      <AppText
+                        variant="caption"
+                        numberOfLines={1}
+                        color={active ? '#1A73E8' : '#475569'}
+                      >
+                        {mode.label}
+                      </AppText>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                <Pressable
+                  onPress={() => setShowCngStations(v => !v)}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 3,
+                    paddingHorizontal: 7,
+                    paddingVertical: 4,
+                    borderRadius: 999,
+                    backgroundColor: showCngStations ? '#D1FAE5' : '#F1F5F9',
+                  }}
+                >
+                  <Flame
+                    color={showCngStations ? '#059669' : '#94A3B8'}
+                    size={12}
+                  />
+                  <AppText
+                    variant="caption"
+                    color={showCngStations ? '#047857' : '#64748B'}
+                  >
+                    CNG
+                  </AppText>
+                </Pressable>
+                <Pressable
+                  onPress={() => setShowPetrolStations(v => !v)}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 3,
+                    paddingHorizontal: 7,
+                    paddingVertical: 4,
+                    borderRadius: 999,
+                    backgroundColor: showPetrolStations ? '#FEF3C7' : '#F1F5F9',
+                  }}
+                >
+                  <Fuel
+                    color={showPetrolStations ? '#D97706' : '#94A3B8'}
+                    size={12}
+                  />
+                  <AppText
+                    variant="caption"
+                    color={showPetrolStations ? '#B45309' : '#64748B'}
+                  >
+                    Petrol
+                  </AppText>
+                </Pressable>
+              </View>
+            </View>
           </View>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => {
-              loadOfflinePacks();
-              setOfflineSheetOpen(true);
-            }}
-            style={({ pressed }) => [
-              styles.offlineButton,
-              {
-                backgroundColor:
-                  readyPacksCount > 0
-                    ? theme.colors.successSoft
-                    : theme.colors.surface,
-                borderColor:
-                  readyPacksCount > 0
-                    ? theme.colors.success
-                    : theme.colors.border,
-                opacity: pressed ? 0.8 : 1,
-              },
-            ]}
-          >
-            <HardDriveDownload
-              color={
-                readyPacksCount > 0
-                  ? theme.colors.success
-                  : theme.colors.primary
-              }
-              size={16}
-            />
-            <AppText
-              variant="caption"
-              color={
-                readyPacksCount > 0
-                  ? theme.colors.success
-                  : theme.colors.text
-              }
-            >
-              {readyPacksCount > 0 ? `${readyPacksCount} offline` : 'Save map'}
-            </AppText>
-          </Pressable>
-        </View>
-
-        <View
-          style={[
-            styles.searchBar,
-            {
-              backgroundColor: theme.colors.surface,
-              borderColor: theme.colors.border,
-            },
-          ]}
-        >
-          <Search color={theme.colors.textMuted} size={17} />
-          <Input
-            placeholder={
-              pickingOrigin
-                ? 'Choose starting point...'
-                : isOnline
-                  ? 'Enter location for route or search...'
-                  : 'Enter Goa/India city or expense for route...'
-            }
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-            onFocus={() => setSearchFocused(true)}
-            onSubmitEditing={handleSearchSubmit}
-            returnKeyType="search"
-            containerStyle={{ flex: 1 }}
-            style={{ minHeight: 38, borderWidth: 0, paddingHorizontal: 0 }}
-          />
-          {searchQuery ? (
-            <IconButton
-              accessibilityLabel="Clear search"
-              icon={X}
-              size={15}
-              variant="plain"
-              onPress={() => {
-                setSearchQuery('');
-                setSearchFocused(false);
-              }}
-            />
-          ) : null}
-        </View>
-
-        {!isPickMode ? (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.quickToolsRow}
-          >
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => setJourneySheetOpen(true)}
-              style={[
-                styles.toolPill,
-                {
-                  backgroundColor:
-                    activeJourney?.tripId === tripId
-                      ? theme.colors.dangerSoft
-                      : theme.colors.surface,
-                  borderColor:
-                    activeJourney?.tripId === tripId
-                      ? theme.colors.danger
-                      : theme.colors.border,
-                },
-              ]}
-            >
-              <Route
-                color={
-                  activeJourney?.tripId === tripId
-                    ? theme.colors.danger
-                    : theme.colors.primary
-                }
-                size={14}
+        ) : (
+          <>
+            {/* Google Maps floating rounded pill search bar */}
+            <View style={[styles.pillSearchBar, { backgroundColor: '#FFFFFF' }]}>
+              <IconButton
+                accessibilityLabel="Go back"
+                icon={ArrowLeft}
+                size={19}
+                variant="plain"
+                onPress={() => navigation.goBack()}
               />
-              <AppText
-                variant="caption"
-                color={
-                  activeJourney?.tripId === tripId
-                    ? theme.colors.danger
-                    : theme.colors.text
+              <Input
+                placeholder={
+                  isPickMode
+                    ? 'Search or tap map to pick...'
+                    : pickingOrigin
+                      ? 'Choose starting point...'
+                      : 'Search here'
                 }
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+                onFocus={() => setSearchFocused(true)}
+                onSubmitEditing={handleSearchSubmit}
+                returnKeyType="search"
+                containerStyle={{ flex: 1 }}
+                style={{ minHeight: 40, borderWidth: 0, paddingHorizontal: 0 }}
+              />
+              {searchQuery ? (
+                <IconButton
+                  accessibilityLabel="Clear search"
+                  icon={X}
+                  size={16}
+                  variant="plain"
+                  onPress={() => {
+                    setSearchQuery('');
+                    setSearchFocused(false);
+                  }}
+                />
+              ) : (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Toggle Online or Offline mode"
+                    onPress={() => {
+                      const nextMode: MapConnectivityMode =
+                        connectivityMode === 'offline' ? 'online' : 'offline';
+                      setConnectivityMode(nextMode);
+                      toast.show(
+                        nextMode === 'offline'
+                          ? 'Switched to Offline mode'
+                          : 'Switched to Online mode',
+                        'info',
+                      );
+                    }}
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 4,
+                      paddingHorizontal: 8,
+                      paddingVertical: 5,
+                      borderRadius: 999,
+                      backgroundColor: effectiveOnline ? '#E6F4EA' : '#FEF3C7',
+                    }}
+                  >
+                    {effectiveOnline ? (
+                      <Wifi color="#137333" size={13} />
+                    ) : (
+                      <WifiOff color="#B45309" size={13} />
+                    )}
+                    <AppText
+                      variant="caption"
+                      color={effectiveOnline ? '#137333' : '#B45309'}
+                    >
+                      {effectiveOnline ? 'Online' : 'Offline'}
+                    </AppText>
+                  </Pressable>
+                  <IconButton
+                    accessibilityLabel="Saved offline maps"
+                    icon={HardDriveDownload}
+                    size={17}
+                    variant="plain"
+                    onPress={() => {
+                      loadOfflinePacks();
+                      setOfflineSheetOpen(true);
+                    }}
+                  />
+                </View>
+              )}
+            </View>
+
+            {!isPickMode ? (
+              <ScrollView
+                horizontal
+                keyboardShouldPersistTaps="handled"
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.quickToolsRow}
               >
-                {activeJourney?.tripId === tripId
-                  ? `${activeJourney.isPaused ? 'Paused' : 'REC'} · ${formatStopwatch(activeElapsedSeconds)}`
-                  : `Journey (${savedJourneys.length})`}
-              </AppText>
-            </Pressable>
+                {(
+                  [
+                    { id: 'restaurant', label: 'Restaurants', Icon: Utensils },
+                    { id: 'atm', label: 'ATMs', Icon: Landmark },
+                    { id: 'hospital', label: 'Hospital', Icon: HeartPulse },
+                    { id: 'hotel', label: 'Hotels', Icon: Receipt },
+                  ] as const
+                ).map(cat => {
+                  const active = exploreCategory === cat.id;
+                  return (
+                    <Pressable
+                      key={cat.id}
+                      accessibilityRole="button"
+                      onPress={() => handleSelectExploreCategory(cat.id)}
+                      style={[
+                        styles.googleExploreChip,
+                        { backgroundColor: active ? '#1A73E8' : '#FFFFFF' },
+                      ]}
+                    >
+                      <cat.Icon
+                        color={active ? '#FFFFFF' : '#3C4043'}
+                        size={14}
+                      />
+                      <AppText
+                        variant="caption"
+                        color={active ? '#FFFFFF' : '#3C4043'}
+                      >
+                        {exploreLoading && active ? 'Finding...' : cat.label}
+                      </AppText>
+                    </Pressable>
+                  );
+                })}
 
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => setMembersSheetOpen(true)}
-              style={[
-                styles.toolPill,
-                {
-                  backgroundColor:
-                    memberFilterMode === 'none'
-                      ? theme.colors.surfaceMuted
-                      : theme.colors.surface,
-                  borderColor:
-                    visibleSharingMembers.length > 0
-                      ? theme.colors.success
-                      : theme.colors.border,
-                },
-              ]}
-            >
-              <Users
-                color={
-                  visibleSharingMembers.length > 0
-                    ? theme.colors.success
-                    : theme.colors.primary
-                }
-                size={14}
-              />
-              <AppText variant="caption">
-                {memberFilterMode === 'none'
-                  ? 'Members: Hidden'
-                  : `Members (${visibleSharingMembers.length})`}
-              </AppText>
-            </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setGoaFuelSheetOpen(true)}
+                  style={[styles.googleExploreChip, { backgroundColor: '#FFFFFF' }]}
+                >
+                  <Fuel color="#059669" size={14} />
+                  <AppText variant="caption" color="#3C4043">
+                    Fuel & CNG
+                  </AppText>
+                </Pressable>
 
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => {
-                if (!geofenceDraftCenter) {
-                  mapRef.current
-                    ?.getCenter()
-                    .then(center => {
-                      if (center) {
-                        setGeofenceDraftCenter({
-                          longitude: center[0],
-                          latitude: center[1],
-                        });
-                      }
-                    })
-                    .catch(() => undefined);
-                }
-                setGeofencesSheetOpen(true);
-              }}
-              style={[
-                styles.toolPill,
-                {
-                  backgroundColor: theme.colors.surface,
-                  borderColor:
-                    geofences.length > 0
-                      ? theme.colors.info
-                      : theme.colors.border,
-                },
-              ]}
-            >
-              <Radar color={theme.colors.info} size={14} />
-              <AppText variant="caption">Zones ({geofences.length})</AppText>
-            </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setJourneySheetOpen(true)}
+                  style={[
+                    styles.googleExploreChip,
+                    {
+                      backgroundColor:
+                        activeJourney?.tripId === tripId ? '#FCE8E6' : '#FFFFFF',
+                    },
+                  ]}
+                >
+                  <Route
+                    color={
+                      activeJourney?.tripId === tripId ? '#D93025' : '#1A73E8'
+                    }
+                    size={14}
+                  />
+                  <AppText
+                    variant="caption"
+                    color={
+                      activeJourney?.tripId === tripId ? '#D93025' : '#3C4043'
+                    }
+                  >
+                    {activeJourney?.tripId === tripId
+                      ? `${activeJourney.isPaused ? 'Paused' : 'REC'} · ${formatStopwatch(activeElapsedSeconds)}`
+                      : `Journey (${savedJourneys.length})`}
+                  </AppText>
+                </Pressable>
 
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => toggleLocationSharing(tripId, !isSharing)}
-              style={[
-                styles.toolPill,
-                {
-                  backgroundColor: isSharing
-                    ? theme.colors.successSoft
-                    : theme.colors.surface,
-                  borderColor: isSharing
-                    ? theme.colors.success
-                    : theme.colors.border,
-                },
-              ]}
-            >
-              <LocateFixed
-                color={isSharing ? theme.colors.success : theme.colors.textMuted}
-                size={14}
-              />
-              <AppText
-                variant="caption"
-                color={isSharing ? theme.colors.success : theme.colors.text}
-              >
-                {isSharing ? 'Sharing live' : 'Share my loc'}
-              </AppText>
-            </Pressable>
-          </ScrollView>
-        ) : null}
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setMembersSheetOpen(true)}
+                  style={[styles.googleExploreChip, { backgroundColor: '#FFFFFF' }]}
+                >
+                  <Users
+                    color={visibleSharingMembers.length > 0 ? '#137333' : '#3C4043'}
+                    size={14}
+                  />
+                  <AppText variant="caption" color="#3C4043">
+                    {memberFilterMode === 'none'
+                      ? 'Members'
+                      : `Members (${visibleSharingMembers.length})`}
+                  </AppText>
+                </Pressable>
 
-        {pickingGeofenceCenter ? (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => {
+                    if (!geofenceDraftCenter) {
+                      mapRef.current
+                        ?.getCenter()
+                        .then(center => {
+                          if (center) {
+                            setGeofenceDraftCenter({
+                              longitude: center[0],
+                              latitude: center[1],
+                            });
+                          }
+                        })
+                        .catch(() => undefined);
+                    }
+                    setGeofencesSheetOpen(true);
+                  }}
+                  style={[styles.googleExploreChip, { backgroundColor: '#FFFFFF' }]}
+                >
+                  <Radar color="#1A73E8" size={14} />
+                  <AppText variant="caption" color="#3C4043">
+                    Zones ({geofences.length})
+                  </AppText>
+                </Pressable>
+
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => toggleLocationSharing(tripId, !isSharing)}
+                  style={[
+                    styles.googleExploreChip,
+                    { backgroundColor: isSharing ? '#E6F4EA' : '#FFFFFF' },
+                  ]}
+                >
+                  <LocateFixed
+                    color={isSharing ? '#137333' : '#3C4043'}
+                    size={14}
+                  />
+                  <AppText
+                    variant="caption"
+                    color={isSharing ? '#137333' : '#3C4043'}
+                  >
+                    {isSharing ? 'Sharing live' : 'Share loc'}
+                  </AppText>
+                </Pressable>
+              </ScrollView>
+            ) : null}
+          </>
+        )}
+
+        {pickingGeofenceCenter && !isNavigating ? (
           <View
             style={[
               styles.offlineBanner,
@@ -1588,7 +2828,7 @@ export function OfflineMapScreen({
           </View>
         ) : null}
 
-        {!isOnline && readyPacksCount === 0 ? (
+        {!effectiveOnline && readyPacksCount === 0 ? (
           <View
             style={[
               styles.offlineBanner,
@@ -1615,8 +2855,54 @@ export function OfflineMapScreen({
           >
             <ScrollView
               keyboardShouldPersistTaps="handled"
-              style={{ maxHeight: 220 }}
+              style={{ maxHeight: 320 }}
             >
+              {searchingOnline ? (
+                <AppText
+                  variant="caption"
+                  color={theme.colors.textMuted}
+                  style={{ padding: 10 }}
+                >
+                  Searching places...
+                </AppText>
+              ) : null}
+
+              {onlineResults.map(res => (
+                <Pressable
+                  key={res.id}
+                  onPress={() => selectSearchResult(res)}
+                  style={styles.searchItem}
+                >
+                  <MapPin color="#1A73E8" size={16} />
+                  <View style={{ flex: 1 }}>
+                    <AppText variant="smallStrong" numberOfLines={1}>
+                      {res.name}
+                    </AppText>
+                    <AppText variant="caption" color={theme.colors.textMuted}>
+                      {res.subtitle}
+                    </AppText>
+                  </View>
+                </Pressable>
+              ))}
+
+              {offlinePlaceMatches.slice(0, 6).map(place => (
+                <Pressable
+                  key={`m-off-${place.id}`}
+                  onPress={() => selectOfflinePlace(place)}
+                  style={styles.searchItem}
+                >
+                  <Compass color={theme.colors.secondary} size={16} />
+                  <View style={{ flex: 1 }}>
+                    <AppText variant="smallStrong" numberOfLines={1}>
+                      {place.name}
+                    </AppText>
+                    <AppText variant="caption" color={theme.colors.textMuted}>
+                      {place.area} · Offline place
+                    </AppText>
+                  </View>
+                </Pressable>
+              ))}
+
               {matchingExpenses.map(({ expense, lat, lng }) => (
                 <Pressable
                   key={`m-exp-${expense.id}`}
@@ -1650,510 +2936,869 @@ export function OfflineMapScreen({
                 </Pressable>
               ))}
 
-              {offlinePlaceMatches.slice(0, 6).map(place => (
-                <Pressable
-                  key={`m-off-${place.id}`}
-                  onPress={() => selectOfflinePlace(place)}
-                  style={styles.searchItem}
-                >
-                  <Compass color={theme.colors.secondary} size={16} />
-                  <View style={{ flex: 1 }}>
-                    <AppText variant="smallStrong" numberOfLines={1}>
-                      {place.name}
-                    </AppText>
-                    <AppText variant="caption" color={theme.colors.textMuted}>
-                      {place.area} · Offline place
-                    </AppText>
-                  </View>
-                </Pressable>
-              ))}
-
-              {searchingOnline ? (
-                <AppText
-                  variant="caption"
-                  color={theme.colors.textMuted}
-                  style={{ padding: 10 }}
-                >
-                  Searching OpenStreetMap...
-                </AppText>
-              ) : null}
-
-              {onlineResults.map(res => (
-                <Pressable
-                  key={res.id}
-                  onPress={() => selectSearchResult(res)}
-                  style={styles.searchItem}
-                >
-                  <MapPin color={theme.colors.info} size={16} />
-                  <View style={{ flex: 1 }}>
-                    <AppText variant="smallStrong" numberOfLines={1}>
-                      {res.name}
-                    </AppText>
-                    <AppText variant="caption" color={theme.colors.textMuted}>
-                      {res.subtitle}
-                    </AppText>
-                  </View>
-                </Pressable>
-              ))}
+              {isFuelSearchQuery ||
+              (!searchingOnline &&
+                onlineResults.length === 0 &&
+                offlinePlaceMatches.length === 0 &&
+                matchingExpenses.length === 0)
+                ? matchingFuelStations.slice(0, 3).map(station => (
+                    <Pressable
+                      key={`m-fuel-${station.id}`}
+                      onPress={() => {
+                        setSearchFocused(false);
+                        Keyboard.dismiss();
+                        setSelectedFuelStation(station);
+                        if (station.hasCng && !showCngStations) {
+                          setShowCngStations(true);
+                        }
+                        if (station.hasPetrol && !showPetrolStations) {
+                          setShowPetrolStations(true);
+                        }
+                        flyToPoint(station.longitude, station.latitude, 15);
+                      }}
+                      style={styles.searchItem}
+                    >
+                      {station.hasCng ? (
+                        <Flame color="#059669" size={16} />
+                      ) : (
+                        <Fuel color="#D97706" size={16} />
+                      )}
+                      <View style={{ flex: 1 }}>
+                        <AppText variant="smallStrong" numberOfLines={1}>
+                          {station.name}
+                        </AppText>
+                        <AppText variant="caption" color={theme.colors.textMuted}>
+                          {station.hasCng ? 'CNG + Petrol' : 'Petrol / Diesel'} ·{' '}
+                          {station.area}
+                        </AppText>
+                      </View>
+                    </Pressable>
+                  ))
+                : null}
             </ScrollView>
           </Card>
         ) : null}
       </View>
 
-      {/* Right floating controls */}
-      <View style={styles.rightControls}>
-        <IconButton
-          accessibilityLabel="Zoom in"
-          icon={Plus}
-          variant="surface"
-          onPress={() => adjustZoom(1)}
-        />
-        <IconButton
-          accessibilityLabel="Zoom out"
-          icon={Minus}
-          variant="surface"
-          onPress={() => adjustZoom(-1)}
-        />
-        <IconButton
-          accessibilityLabel="My location"
-          icon={LocateFixed}
-          variant="surface"
-          onPress={centerOnUserLocation}
-        />
-        <IconButton
-          accessibilityLabel="Fit pins"
-          icon={Compass}
-          variant="surface"
-          onPress={fitExpensePins}
-        />
+      {/* Google Maps Top-Right Circular Layers FAB */}
+      {!isNavigating ? (
         <Pressable
           accessibilityRole="button"
-          onPress={() => setShowLandmarks(v => !v)}
+          accessibilityLabel="Map layers and types"
+          onPress={() => setLayersSheetOpen(true)}
           style={[
-            styles.placesToggle,
-            {
-              backgroundColor: showLandmarks
-                ? theme.colors.primarySoft
-                : theme.colors.surface,
-              borderColor: showLandmarks
-                ? theme.colors.primary
-                : theme.colors.border,
-            },
+            styles.topRightLayersFab,
+            { top: insets.top + (activeRoute ? 174 : 118) },
           ]}
         >
-          <AppText
-            variant="caption"
-            color={showLandmarks ? theme.colors.primary : theme.colors.textMuted}
-          >
-            {showLandmarks ? 'Places' : 'Hidden'}
-          </AppText>
+          <Layers
+            color={mapStyleId !== 'standard' ? '#1A73E8' : '#3C4043'}
+            size={20}
+          />
         </Pressable>
-      </View>
+      ) : null}
 
-      {/* Bottom card */}
-      <View
-        pointerEvents="box-none"
-        style={[styles.bottomOverlay, { paddingBottom: Math.max(insets.bottom, 12) }]}
-      >
-        {isPickMode ? (
-          <Card style={{ gap: theme.spacing.sm }}>
-            <View
-              style={{
-                alignItems: 'center',
-                flexDirection: 'row',
-                justifyContent: 'space-between',
-              }}
+      {/* Bottom Floating FABs + Full-Bleed Google Maps Sheet */}
+      <View pointerEvents="box-none" style={styles.bottomOverlay}>
+        {!isPickMode ? (
+          <View style={styles.bottomFabColumn}>
+            {pinnedExpenses.length > 0 && !activeRoute && !isNavigating ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Fit expense pins"
+                onPress={fitExpensePins}
+                style={styles.circleFab}
+              >
+                <Compass color="#3C4043" size={20} />
+              </Pressable>
+            ) : null}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="My location"
+              onPress={centerOnUserLocation}
+              style={styles.circleFab}
             >
-              <AppText variant="subheading">
-                {pickedLat !== null && pickedLng !== null
-                  ? 'Selected map location'
-                  : 'Tap map or search a place'}
-              </AppText>
-              {pickedLat !== null && pickedLng !== null ? (
-                <AppText variant="caption" color={theme.colors.textMuted}>
-                  {pickedLat.toFixed(4)}, {pickedLng.toFixed(4)}
+              <LocateFixed color="#1A73E8" size={21} />
+            </Pressable>
+            {!activeRoute && !isNavigating ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Directions"
+                onPress={() => {
+                  if (droppedPin) {
+                    startRouteTo({
+                      name: droppedPin.name,
+                      latitude: droppedPin.latitude,
+                      longitude: droppedPin.longitude,
+                    });
+                    return;
+                  }
+                  if (selectedPoi) {
+                    startRouteTo({
+                      name: selectedPoi.name,
+                      latitude: selectedPoi.latitude,
+                      longitude: selectedPoi.longitude,
+                    });
+                    return;
+                  }
+                  setRoutePlannerOpen(true);
+                }}
+                style={styles.directionsFab}
+              >
+                <Navigation color="#FFFFFF" size={24} />
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
+
+        <View
+          style={[
+            styles.googleBottomSheet,
+            { paddingBottom: Math.max(insets.bottom, 14) },
+          ]}
+        >
+          <View style={styles.sheetHandle} />
+          {isPickMode ? (
+            <View style={{ gap: theme.spacing.sm }}>
+              <View
+                style={{
+                  alignItems: 'center',
+                  flexDirection: 'row',
+                  justifyContent: 'space-between',
+                }}
+              >
+                <AppText variant="subheading">
+                  {pickedLat !== null && pickedLng !== null
+                    ? 'Selected map location'
+                    : 'Tap map or search a place'}
                 </AppText>
-              ) : null}
+                {pickedLat !== null && pickedLng !== null ? (
+                  <AppText variant="caption" color={theme.colors.textMuted}>
+                    {pickedLat.toFixed(4)}, {pickedLng.toFixed(4)}
+                  </AppText>
+                ) : null}
+              </View>
+              <Input
+                placeholder="Location name (e.g. Anjuna Beach)"
+                value={pickedLabel}
+                onChangeText={setPickedLabel}
+                leftAccessory={<MapPin color={theme.colors.textSubtle} size={17} />}
+              />
+              <Button
+                icon={Check}
+                label="Use this location"
+                disabled={pickedLat === null || pickedLng === null}
+                onPress={confirmPickedLocation}
+                fullWidth
+              />
             </View>
-            <Input
-              placeholder="Location name (e.g. Anjuna Beach)"
-              value={pickedLabel}
-              onChangeText={setPickedLabel}
-              leftAccessory={<MapPin color={theme.colors.textSubtle} size={17} />}
-            />
-            <Button
-              icon={Check}
-              label="Use this location"
-              disabled={pickedLat === null || pickedLng === null}
-              onPress={confirmPickedLocation}
-              fullWidth
-            />
-          </Card>
-        ) : selectedExpense ? (
-          <Card style={{ gap: theme.spacing.sm }}>
-            <View
-              style={{
-                alignItems: 'flex-start',
-                flexDirection: 'row',
-                justifyContent: 'space-between',
-                gap: theme.spacing.sm,
-              }}
-            >
-              <View style={{ flex: 1, gap: 2 }}>
-                <AppText variant="subheading" numberOfLines={1}>
-                  {selectedExpense.title}
-                </AppText>
-                <AppText variant="small" color={theme.colors.textMuted}>
-                  {selectedExpense.location_name || 'Pinned expense'} ·{' '}
-                  {formatDisplayDate(selectedExpense.transaction_date)}
+          ) : selectedExpense ? (
+            <View style={{ gap: theme.spacing.sm }}>
+              <View
+                style={{
+                  alignItems: 'flex-start',
+                  flexDirection: 'row',
+                  justifyContent: 'space-between',
+                  gap: theme.spacing.sm,
+                }}
+              >
+                <View style={{ flex: 1, gap: 2 }}>
+                  <AppText variant="subheading" numberOfLines={1}>
+                    {selectedExpense.title}
+                  </AppText>
+                  <AppText variant="small" color={theme.colors.textMuted}>
+                    {selectedExpense.location_name || 'Pinned expense'} ·{' '}
+                    {formatDisplayDate(selectedExpense.transaction_date)}
+                  </AppText>
+                </View>
+                <AppText variant="heading" color={theme.colors.primary}>
+                  {formatMinor(
+                    selectedExpense.base_amount_minor,
+                    selectedExpense.base_currency,
+                  )}
                 </AppText>
               </View>
-              <AppText variant="heading" color={theme.colors.primary}>
-                {formatMinor(
-                  selectedExpense.base_amount_minor,
-                  selectedExpense.base_currency,
-                )}
-              </AppText>
-            </View>
-            <View style={{ flexDirection: 'row', gap: theme.spacing.sm }}>
-              <Button
-                label="Dismiss"
-                size="sm"
-                variant="outline"
-                onPress={() => setSelectedExpenseId(null)}
-                style={{ flex: 1 }}
-              />
-              <Button
-                icon={Navigation}
-                label="Route"
-                size="sm"
-                variant="soft"
-                onPress={() => {
-                  const lat = toCoord(selectedExpense.latitude);
-                  const lng = toCoord(selectedExpense.longitude);
-                  if (lat !== null && lng !== null) {
-                    startRouteTo({
-                      name: selectedExpense.location_name || selectedExpense.title,
-                      latitude: lat,
-                      longitude: lng,
-                    });
-                  }
-                }}
-                style={{ flex: 1 }}
-              />
-              <Button
-                label="Details"
-                size="sm"
-                onPress={() =>
-                  navigation.navigate('ExpenseDetails', {
-                    tripId,
-                    expenseId: selectedExpense.id,
-                  })
-                }
-                style={{ flex: 1 }}
-              />
-            </View>
-          </Card>
-        ) : selectedMemberPin ? (
-          <Card style={{ gap: theme.spacing.sm }}>
-            <View style={{ alignItems: 'center', flexDirection: 'row', gap: 10 }}>
-              <Avatar
-                name={selectedMemberPin.display_name}
-                size={42}
-                uri={selectedMemberPin.avatar_url}
-              />
-              <View style={{ flex: 1 }}>
-                <AppText variant="subheading" numberOfLines={1}>
-                  {selectedMemberPin.display_name}
-                </AppText>
-                <AppText variant="caption" color={theme.colors.textMuted}>
-                  Sharing live location
-                </AppText>
-              </View>
-              <IconButton
-                accessibilityLabel="Dismiss member card"
-                icon={X}
-                size={16}
-                variant="plain"
-                onPress={() => setSelectedMemberPin(null)}
-              />
-            </View>
-            <View
-              style={{
-                flexDirection: 'row',
-                flexWrap: 'wrap',
-                gap: theme.spacing.sm,
-              }}
-            >
-              <Button
-                icon={Navigation}
-                label="Route"
-                size="sm"
-                variant="soft"
-                onPress={() => {
-                  if (
-                    selectedMemberPin.latitude !== null &&
-                    selectedMemberPin.longitude !== null
-                  ) {
-                    const target = selectedMemberPin;
-                    setSelectedMemberPin(null);
-                    startRouteTo({
-                      name: target.display_name,
-                      latitude: target.latitude as number,
-                      longitude: target.longitude as number,
-                    });
-                  }
-                }}
-                style={{ flex: 1 }}
-              />
-              {selectedMemberPin.mobile &&
-              selectedMemberPin.user_id !== user?.id ? (
+              <View style={{ flexDirection: 'row', gap: theme.spacing.sm }}>
                 <Button
-                  icon={Phone}
-                  label="Call"
+                  label="Dismiss"
                   size="sm"
                   variant="outline"
+                  onPress={() => setSelectedExpenseId(null)}
+                  style={{ flex: 1 }}
+                />
+                <Button
+                  icon={Navigation}
+                  label="Route"
+                  size="sm"
+                  variant="soft"
+                  onPress={() => {
+                    const lat = toCoord(selectedExpense.latitude);
+                    const lng = toCoord(selectedExpense.longitude);
+                    if (lat !== null && lng !== null) {
+                      startRouteTo({
+                        name: selectedExpense.location_name || selectedExpense.title,
+                        latitude: lat,
+                        longitude: lng,
+                      });
+                    }
+                  }}
+                  style={{ flex: 1 }}
+                />
+                <Button
+                  label="Details"
+                  size="sm"
                   onPress={() =>
-                    openMemberDialer(
-                      selectedMemberPin.display_name,
-                      selectedMemberPin.mobile,
-                      msg => toast.show(msg, 'error'),
-                    )
+                    navigation.navigate('ExpenseDetails', {
+                      tripId,
+                      expenseId: selectedExpense.id,
+                    })
                   }
                   style={{ flex: 1 }}
                 />
-              ) : null}
-              <Button
-                icon={BellRing}
-                label="Ring alert"
-                size="sm"
-                variant="danger"
-                onPress={async () => {
-                  try {
-                    await api.tracking.triggerAlert(
-                      tripId,
-                      selectedMemberPin.member_id,
-                    );
-                    toast.show(
-                      `Sound & vibration alert sent to ${selectedMemberPin.display_name}`,
-                      'success',
-                    );
-                    queryClient.invalidateQueries({
-                      queryKey: queryKeys.tripLocations(tripId),
-                    });
-                  } catch (err) {
-                    toast.show(errorMessage(err), 'error');
-                  }
-                }}
-                style={{ flex: 1 }}
-              />
+              </View>
             </View>
-          </Card>
-        ) : displayedJourney ? (
-          <Card style={{ gap: theme.spacing.sm }}>
-            <View style={{ alignItems: 'center', flexDirection: 'row', gap: 8 }}>
+          ) : selectedMemberPin ? (
+            <View style={{ gap: theme.spacing.sm }}>
+              <View style={{ alignItems: 'center', flexDirection: 'row', gap: 10 }}>
+                <Avatar
+                  name={selectedMemberPin.display_name}
+                  size={42}
+                  uri={selectedMemberPin.avatar_url}
+                />
+                <View style={{ flex: 1 }}>
+                  <AppText variant="subheading" numberOfLines={1}>
+                    {selectedMemberPin.display_name}
+                  </AppText>
+                  <AppText variant="caption" color={theme.colors.textMuted}>
+                    Sharing live location
+                  </AppText>
+                </View>
+                <IconButton
+                  accessibilityLabel="Dismiss member card"
+                  icon={X}
+                  size={16}
+                  variant="plain"
+                  onPress={() => setSelectedMemberPin(null)}
+                />
+              </View>
+              <View
+                style={{
+                  flexDirection: 'row',
+                  flexWrap: 'wrap',
+                  gap: theme.spacing.sm,
+                }}
+              >
+                <Button
+                  icon={Navigation}
+                  label="Route"
+                  size="sm"
+                  variant="soft"
+                  onPress={() => {
+                    if (
+                      selectedMemberPin.latitude !== null &&
+                      selectedMemberPin.longitude !== null
+                    ) {
+                      const target = selectedMemberPin;
+                      setSelectedMemberPin(null);
+                      startRouteTo({
+                        name: target.display_name,
+                        latitude: target.latitude as number,
+                        longitude: target.longitude as number,
+                      });
+                    }
+                  }}
+                  style={{ flex: 1 }}
+                />
+                {selectedMemberPin.mobile &&
+                  selectedMemberPin.user_id !== user?.id ? (
+                  <Button
+                    icon={Phone}
+                    label="Call"
+                    size="sm"
+                    variant="outline"
+                    onPress={() =>
+                      openMemberDialer(
+                        selectedMemberPin.display_name,
+                        selectedMemberPin.mobile,
+                        msg => toast.show(msg, 'error'),
+                      )
+                    }
+                    style={{ flex: 1 }}
+                  />
+                ) : null}
+                <Button
+                  icon={BellRing}
+                  label="Ring alert"
+                  size="sm"
+                  variant="danger"
+                  onPress={async () => {
+                    try {
+                      await api.tracking.triggerAlert(
+                        tripId,
+                        selectedMemberPin.member_id,
+                      );
+                      toast.show(
+                        `Sound & vibration alert sent to ${selectedMemberPin.display_name}`,
+                        'success',
+                      );
+                      queryClient.invalidateQueries({
+                        queryKey: queryKeys.tripLocations(tripId),
+                      });
+                    } catch (err) {
+                      toast.show(errorMessage(err), 'error');
+                    }
+                  }}
+                  style={{ flex: 1 }}
+                />
+              </View>
+            </View>
+          ) : selectedFuelStation ? (
+            <View style={{ gap: theme.spacing.sm }}>
+              <View
+                style={{
+                  alignItems: 'flex-start',
+                  flexDirection: 'row',
+                  justifyContent: 'space-between',
+                  gap: theme.spacing.sm,
+                }}
+              >
+                <View style={{ flex: 1, gap: 4 }}>
+                  <AppText variant="subheading" numberOfLines={2}>
+                    {selectedFuelStation.name}
+                  </AppText>
+                  <AppText variant="small" color={theme.colors.textMuted}>
+                    {selectedFuelStation.brand} · {selectedFuelStation.area}
+                  </AppText>
+                  {selectedFuelStation.note ? (
+                    <AppText variant="caption" color={theme.colors.textSubtle}>
+                      {selectedFuelStation.note}
+                    </AppText>
+                  ) : null}
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 2 }}>
+                    {selectedFuelStation.hasCng ? (
+                      <Badge label="CNG Available" tone="success" />
+                    ) : null}
+                    {selectedFuelStation.hasPetrol ? (
+                      <Badge label="Petrol" tone="warning" />
+                    ) : null}
+                    {selectedFuelStation.hasDiesel ? (
+                      <Badge label="Diesel" tone="info" />
+                    ) : null}
+                    <Badge
+                      label={
+                        selectedFuelStation.source === 'osm-live'
+                          ? 'Live OSM'
+                          : selectedFuelStation.source === 'cached'
+                            ? 'Cached Offline'
+                            : 'Verified Location'
+                      }
+                      tone="neutral"
+                    />
+                  </View>
+                </View>
+                <IconButton
+                  accessibilityLabel="Dismiss station card"
+                  icon={X}
+                  size={16}
+                  variant="plain"
+                  onPress={() => setSelectedFuelStation(null)}
+                />
+              </View>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: theme.spacing.sm }}>
+                <Button
+                  label="Dismiss"
+                  size="sm"
+                  variant="outline"
+                  onPress={() => setSelectedFuelStation(null)}
+                  style={{ flex: 1 }}
+                />
+                {activeRoute ? (
+                  <Button
+                    icon={Plus}
+                    label="Add Stop"
+                    size="sm"
+                    variant="soft"
+                    onPress={() => {
+                      addStopToActiveRoute({
+                        name: selectedFuelStation.name,
+                        latitude: selectedFuelStation.latitude,
+                        longitude: selectedFuelStation.longitude,
+                      });
+                      setSelectedFuelStation(null);
+                    }}
+                    style={{ flex: 1 }}
+                  />
+                ) : null}
+                <Button
+                  icon={Navigation}
+                  label={effectiveOnline ? 'Route (Online)' : 'Route (Offline)'}
+                  size="sm"
+                  onPress={() =>
+                    startRouteTo({
+                      name: selectedFuelStation.name,
+                      latitude: selectedFuelStation.latitude,
+                      longitude: selectedFuelStation.longitude,
+                    })
+                  }
+                  style={{ flex: 1 }}
+                />
+              </View>
+            </View>
+          ) : selectedPoi ? (
+            <View style={{ gap: theme.spacing.sm }}>
+              <View
+                style={{
+                  alignItems: 'flex-start',
+                  flexDirection: 'row',
+                  justifyContent: 'space-between',
+                  gap: theme.spacing.sm,
+                }}
+              >
+                <View style={{ flex: 1, gap: 4 }}>
+                  <AppText variant="subheading" numberOfLines={2}>
+                    {selectedPoi.name}
+                  </AppText>
+                  <AppText variant="small" color={theme.colors.textMuted}>
+                    {selectedPoi.subtitle}
+                  </AppText>
+                  <View style={{ flexDirection: 'row', gap: 6, marginTop: 2 }}>
+                    <Badge label={selectedPoi.category.toUpperCase()} tone="info" />
+                    <Badge
+                      label={`${formatRouteDistance(selectedPoi.distanceMeters)} away`}
+                      tone="neutral"
+                    />
+                  </View>
+                </View>
+                <IconButton
+                  accessibilityLabel="Dismiss place card"
+                  icon={X}
+                  size={16}
+                  variant="plain"
+                  onPress={() => setSelectedPoi(null)}
+                />
+              </View>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: theme.spacing.sm }}>
+                <Button
+                  icon={Navigation}
+                  label="Route"
+                  size="sm"
+                  onPress={() =>
+                    startRouteTo({
+                      name: selectedPoi.name,
+                      latitude: selectedPoi.latitude,
+                      longitude: selectedPoi.longitude,
+                    })
+                  }
+                  style={{ flex: 1 }}
+                />
+                {activeRoute ? (
+                  <Button
+                    icon={Plus}
+                    label="Add Stop"
+                    size="sm"
+                    variant="soft"
+                    onPress={() => {
+                      addStopToActiveRoute({
+                        name: selectedPoi.name,
+                        latitude: selectedPoi.latitude,
+                        longitude: selectedPoi.longitude,
+                      });
+                      setSelectedPoi(null);
+                    }}
+                    style={{ flex: 1 }}
+                  />
+                ) : null}
+                <Button
+                  icon={Receipt}
+                  label="Expense"
+                  size="sm"
+                  variant="outline"
+                  onPress={() => {
+                    navigation.navigate('ExpenseForm', {
+                      tripId,
+                      initialTitle: selectedPoi.name,
+                      initialLocationName: selectedPoi.name,
+                      initialLatitude: selectedPoi.latitude,
+                      initialLongitude: selectedPoi.longitude,
+                    });
+                  }}
+                  style={{ flex: 1 }}
+                />
+              </View>
+            </View>
+          ) : droppedPin ? (
+            <View style={{ gap: theme.spacing.sm }}>
+              <View
+                style={{
+                  alignItems: 'flex-start',
+                  flexDirection: 'row',
+                  justifyContent: 'space-between',
+                  gap: theme.spacing.sm,
+                }}
+              >
+                <View style={{ flex: 1, gap: 4 }}>
+                  <AppText variant="subheading" numberOfLines={2}>
+                    {droppedPin.loading ? 'Resolving place...' : droppedPin.name}
+                  </AppText>
+                  <AppText variant="caption" color={theme.colors.textMuted}>
+                    Dropped pin · {droppedPin.subtitle}
+                  </AppText>
+                </View>
+                <IconButton
+                  accessibilityLabel="Dismiss dropped pin"
+                  icon={X}
+                  size={16}
+                  variant="plain"
+                  onPress={() => setDroppedPin(null)}
+                />
+              </View>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={{ gap: theme.spacing.xs }}
+              >
+                <Button
+                  icon={Navigation}
+                  label="Directions"
+                  size="sm"
+                  onPress={() =>
+                    startRouteTo({
+                      name: droppedPin.name,
+                      latitude: droppedPin.latitude,
+                      longitude: droppedPin.longitude,
+                    })
+                  }
+                  style={{ backgroundColor: '#1A73E8' }}
+                />
+                {activeRoute ? (
+                  <Button
+                    icon={Plus}
+                    label="Add Stop"
+                    size="sm"
+                    variant="soft"
+                    onPress={() => {
+                      addStopToActiveRoute({
+                        name: droppedPin.name,
+                        latitude: droppedPin.latitude,
+                        longitude: droppedPin.longitude,
+                      });
+                      setDroppedPin(null);
+                    }}
+                  />
+                ) : null}
+                <Button
+                  icon={Receipt}
+                  label="Add Expense"
+                  size="sm"
+                  variant="outline"
+                  onPress={() => {
+                    navigation.navigate('ExpenseForm', {
+                      tripId,
+                      initialLocationName: droppedPin.name,
+                      initialLatitude: droppedPin.latitude,
+                      initialLongitude: droppedPin.longitude,
+                    });
+                  }}
+                />
+                <Button
+                  icon={Shield}
+                  label="Safe Zone"
+                  size="sm"
+                  variant="outline"
+                  onPress={() => {
+                    setGeofenceDraftCenter({
+                      latitude: droppedPin.latitude,
+                      longitude: droppedPin.longitude,
+                    });
+                    setDroppedPin(null);
+                    setGeofencesSheetOpen(true);
+                  }}
+                />
+              </ScrollView>
+            </View>
+          ) : isNavigating && navProgress && activeRoute ? (
+            <View style={{ gap: theme.spacing.sm }}>
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: theme.spacing.sm,
+                }}
+              >
+                <View style={{ flex: 1 }}>
+                  <AppText variant="heading" color="#059669">
+                    {formatRouteDuration(navProgress.remainingDurationSeconds)}
+                  </AppText>
+                  <AppText variant="caption" color={theme.colors.textMuted}>
+                    {formatRouteDistance(navProgress.remainingDistanceMeters)} left
+                    {' · '}To {activeRoute.destination.name}
+                  </AppText>
+                </View>
+                {!navFollowCamera ? (
+                  <Button
+                    icon={LocateFixed}
+                    label="Recenter"
+                    size="sm"
+                    variant="soft"
+                    onPress={() => {
+                      setNavFollowCamera(true);
+                      const lat =
+                        navLiveCoord?.latitude ??
+                        deviceOrigin?.latitude ??
+                        activeRoute.origin.latitude;
+                      const lng =
+                        navLiveCoord?.longitude ??
+                        deviceOrigin?.longitude ??
+                        activeRoute.origin.longitude;
+                      cameraRef.current?.flyTo({
+                        center: [lng, lat],
+                        zoom: 16,
+                        pitch: 45,
+                        duration: 450,
+                      });
+                    }}
+                  />
+                ) : null}
+                <Button
+                  icon={Square}
+                  label="Exit"
+                  size="sm"
+                  variant="danger"
+                  onPress={stopNavigation}
+                />
+              </View>
+            </View>
+          ) : displayedJourney ? (
+            <View style={{ gap: theme.spacing.sm }}>
+              <View style={{ alignItems: 'center', flexDirection: 'row', gap: 8 }}>
+                <View style={{ flex: 1 }}>
+                  <AppText variant="subheading" numberOfLines={1}>
+                    {displayedJourney.title}
+                  </AppText>
+                  <AppText variant="caption" color={theme.colors.textMuted}>
+                    {formatRouteDistance(displayedJourney.distanceMeters)} ·{' '}
+                    {formatRouteDuration(displayedJourney.durationSeconds)} · Saved
+                    journey
+                  </AppText>
+                </View>
+                <IconButton
+                  accessibilityLabel="Close journey preview"
+                  icon={X}
+                  size={16}
+                  variant="plain"
+                  onPress={() => setDisplayedJourney(null)}
+                />
+              </View>
+            </View>
+          ) : activeRoute || routeLoading ? (
+            <View style={{ gap: theme.spacing.sm }}>
+              {routeLoading && !activeRoute ? (
+                <AppText variant="bodyStrong">Calculating fastest route...</AppText>
+              ) : activeRoute ? (
+                <>
+                  <View
+                    style={{
+                      alignItems: 'center',
+                      flexDirection: 'row',
+                      justifyContent: 'space-between',
+                      gap: theme.spacing.sm,
+                    }}
+                  >
+                    <View style={{ alignItems: 'baseline', flexDirection: 'row', gap: 8 }}>
+                      <AppText variant="heading" color="#137333">
+                        {formatRouteDuration(activeRoute.durationSeconds)}
+                      </AppText>
+                      <AppText variant="small" color={theme.colors.textMuted}>
+                        ({formatRouteDistance(activeRoute.distanceMeters)})
+                      </AppText>
+                    </View>
+                    <Badge
+                      label={
+                        activeRoute.source === 'osrm'
+                          ? 'Fastest'
+                          : activeRoute.source === 'cached'
+                            ? 'Cached'
+                            : 'Offline'
+                      }
+                      tone={activeRoute.source === 'offline' ? 'warning' : 'success'}
+                    />
+                  </View>
+
+                  {(activeRoute.stops?.length ?? 0) > 0 ? (
+                    <AppText variant="caption" color="#B45309" numberOfLines={1}>
+                      Stops: {(activeRoute.stops ?? []).map(s => s.name).join(' → ')}
+                    </AppText>
+                  ) : null}
+
+                  {routeOptions.length > 1 ? (
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerStyle={{ gap: 6, paddingVertical: 2 }}
+                    >
+                      {routeOptions.map((opt, idx) => {
+                        const active = idx === selectedRouteIndex;
+                        return (
+                          <Chip
+                            key={`alt-opt-${idx}`}
+                            label={`${opt.label ?? `Route ${idx + 1}`} · ${formatRouteDuration(opt.durationSeconds)} · ${formatRouteDistance(opt.distanceMeters)}`}
+                            selected={active}
+                            onPress={() => selectAlternativeRoute(idx)}
+                          />
+                        );
+                      })}
+                    </ScrollView>
+                  ) : null}
+
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 8,
+                      paddingTop: 2,
+                    }}
+                  >
+                    <Button
+                      icon={Navigation}
+                      label="Start"
+                      size="sm"
+                      onPress={() => startNavigation(activeRoute)}
+                      style={{ backgroundColor: '#1A73E8', flex: 1.2 }}
+                    />
+                    {activeRoute.steps.length > 0 ? (
+                      <Button
+                        label={stepsExpanded ? 'Hide steps' : `${activeRoute.steps.length} steps`}
+                        size="sm"
+                        variant="outline"
+                        onPress={() => setStepsExpanded(v => !v)}
+                        style={{ flex: 1 }}
+                      />
+                    ) : null}
+                    <Button
+                      icon={Fuel}
+                      label={
+                        fetchingRouteFuel
+                          ? '...'
+                          : `${filteredRouteFuelStops.length} fuel`
+                      }
+                      size="sm"
+                      variant="soft"
+                      onPress={() => setRouteFuelExpanded(v => !v)}
+                      style={{ flex: 1 }}
+                    />
+                  </View>
+
+                  {stepsExpanded && activeRoute.steps.length > 0 ? (
+                    <ScrollView style={{ maxHeight: 150 }}>
+                      {activeRoute.steps.map((step, idx) => (
+                        <View
+                          key={`${idx}-${step.instruction}`}
+                          style={{
+                            borderTopColor: theme.colors.border,
+                            borderTopWidth: idx > 0 ? StyleSheet.hairlineWidth : 0,
+                            flexDirection: 'row',
+                            justifyContent: 'space-between',
+                            paddingVertical: 6,
+                            gap: 8,
+                          }}
+                        >
+                          <AppText variant="caption" style={{ flex: 1 }}>
+                            {idx + 1}. {step.instruction}
+                          </AppText>
+                          {step.distanceMeters > 0 ? (
+                            <AppText variant="caption" color={theme.colors.textMuted}>
+                              {formatRouteDistance(step.distanceMeters)}
+                            </AppText>
+                          ) : null}
+                        </View>
+                      ))}
+                    </ScrollView>
+                  ) : null}
+
+                  {routeFuelExpanded ? (
+                    <ScrollView style={{ maxHeight: 160 }}>
+                      {filteredRouteFuelStops.length === 0 ? (
+                        <AppText
+                          variant="caption"
+                          color={theme.colors.textMuted}
+                          style={{ paddingVertical: 6 }}
+                        >
+                          No Petrol/CNG stations matched along this route.
+                        </AppText>
+                      ) : (
+                        filteredRouteFuelStops.map((stop, idx) => (
+                          <Pressable
+                            key={`rfs-${stop.station.id}-${idx}`}
+                            onPress={() => {
+                              setSelectedFuelStation(stop.station);
+                              flyToPoint(
+                                stop.station.longitude,
+                                stop.station.latitude,
+                                14.5,
+                              );
+                            }}
+                            style={{
+                              alignItems: 'center',
+                              borderTopColor: theme.colors.border,
+                              borderTopWidth: idx > 0 ? StyleSheet.hairlineWidth : 0,
+                              flexDirection: 'row',
+                              gap: 8,
+                              paddingVertical: 7,
+                            }}
+                          >
+                            {stop.station.hasCng ? (
+                              <Flame color="#059669" size={14} />
+                            ) : (
+                              <Fuel color="#D97706" size={14} />
+                            )}
+                            <View style={{ flex: 1 }}>
+                              <AppText variant="smallStrong" numberOfLines={1}>
+                                {stop.station.name}
+                              </AppText>
+                              <AppText variant="caption" color={theme.colors.textMuted}>
+                                At {stop.kmAlongRoute} km ·{' '}
+                                {stop.distanceFromRouteKm} km off route ·{' '}
+                                {stop.station.hasCng ? 'CNG + Petrol' : 'Petrol'}
+                              </AppText>
+                            </View>
+                          </Pressable>
+                        ))
+                      )}
+                    </ScrollView>
+                  ) : null}
+
+                </>
+              ) : null}
+            </View>
+          ) : (
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: theme.spacing.sm,
+              }}
+            >
               <View style={{ flex: 1 }}>
-                <AppText variant="subheading" numberOfLines={1}>
-                  {displayedJourney.title}
+                <AppText variant="bodyStrong" numberOfLines={1}>
+                  Explore {deviceOrigin?.name?.split('(')[0].trim() || trip?.destination || 'India'}
                 </AppText>
-                <AppText variant="caption" color={theme.colors.textMuted}>
-                  {formatRouteDistance(displayedJourney.distanceMeters)} ·{' '}
-                  {formatRouteDuration(displayedJourney.durationSeconds)} · Saved
-                  journey
+                <AppText variant="caption" color={theme.colors.textMuted} numberOfLines={1}>
+                  {pinnedExpenses.length} expense pin{pinnedExpenses.length === 1 ? '' : 's'}
+                  {readyPacksCount > 0 ? ` · ${readyPacksCount} offline saved` : ''} · Tap map to drop pin
                 </AppText>
               </View>
-              <IconButton
-                accessibilityLabel="Close journey preview"
-                icon={X}
-                size={16}
-                variant="plain"
-                onPress={() => setDisplayedJourney(null)}
+              <Button
+                icon={Fuel}
+                label="Fuel"
+                size="sm"
+                variant="soft"
+                onPress={() => setGoaFuelSheetOpen(true)}
               />
             </View>
-          </Card>
-        ) : activeRoute || routeLoading ? (
-          <Card style={{ gap: theme.spacing.sm }}>
-            {routeLoading && !activeRoute ? (
-              <AppText variant="bodyStrong">Calculating route...</AppText>
-            ) : activeRoute ? (
-              <>
-                <View
-                  style={{
-                    alignItems: 'center',
-                    flexDirection: 'row',
-                    justifyContent: 'space-between',
-                    gap: theme.spacing.xs,
-                  }}
-                >
-                  <View style={{ flex: 1, gap: 2 }}>
-                    <Pressable
-                      onPress={() => {
-                        setPickingOrigin(v => !v);
-                        setSearchFocused(true);
-                        setSearchQuery('');
-                      }}
-                    >
-                      <AppText variant="caption" color={theme.colors.primary} numberOfLines={1}>
-                        From: {activeRoute.origin.name} {pickingOrigin ? '(tap map or search)' : '(tap to change)'}
-                      </AppText>
-                    </Pressable>
-                    <AppText variant="subheading" numberOfLines={1}>
-                      To: {activeRoute.destination.name}
-                    </AppText>
-                  </View>
-                  <IconButton
-                    accessibilityLabel="Swap origin and destination"
-                    icon={ArrowUpDown}
-                    size={16}
-                    variant="soft"
-                    onPress={() =>
-                      startRouteTo(activeRoute.origin, activeRoute.destination)
-                    }
-                  />
-                  <IconButton
-                    accessibilityLabel="Close route"
-                    icon={X}
-                    size={16}
-                    variant="plain"
-                    onPress={clearRoute}
-                  />
-                </View>
-
-                <View
-                  style={{
-                    alignItems: 'center',
-                    flexDirection: 'row',
-                    justifyContent: 'space-between',
-                    gap: theme.spacing.sm,
-                  }}
-                >
-                  <View style={{ alignItems: 'baseline', flexDirection: 'row', gap: 8 }}>
-                    <AppText variant="heading" color={theme.colors.primary}>
-                      {formatRouteDuration(activeRoute.durationSeconds)}
-                    </AppText>
-                    <AppText variant="small" color={theme.colors.textMuted}>
-                      {formatRouteDistance(activeRoute.distanceMeters)}
-                    </AppText>
-                  </View>
-                  <Badge
-                    label={
-                      activeRoute.source === 'osrm'
-                        ? 'Road route'
-                        : activeRoute.source === 'cached'
-                          ? 'Cached offline'
-                          : 'Offline estimate'
-                    }
-                    tone={activeRoute.source === 'offline' ? 'warning' : 'success'}
-                  />
-                </View>
-
-                <View style={{ flexDirection: 'row', gap: theme.spacing.xs }}>
-                  {(
-                    [
-                      { key: 'driving', label: 'Drive' },
-                      { key: 'bike', label: 'Bike' },
-                      { key: 'walking', label: 'Walk' },
-                    ] as const
-                  ).map(mode => (
-                    <Chip
-                      key={mode.key}
-                      label={mode.label}
-                      selected={routeProfile === mode.key}
-                      onPress={() => {
-                        setRouteProfile(mode.key);
-                        startRouteTo(
-                          activeRoute.destination,
-                          activeRoute.origin,
-                          mode.key,
-                        );
-                      }}
-                    />
-                  ))}
-                  {activeRoute.steps.length > 0 ? (
-                    <Pressable
-                      onPress={() => setStepsExpanded(v => !v)}
-                      style={{
-                        alignItems: 'center',
-                        flexDirection: 'row',
-                        gap: 4,
-                        marginLeft: 'auto',
-                        paddingHorizontal: 6,
-                      }}
-                    >
-                      <AppText variant="caption" color={theme.colors.primary}>
-                        {stepsExpanded ? 'Hide steps' : `${activeRoute.steps.length} steps`}
-                      </AppText>
-                      {stepsExpanded ? (
-                        <ChevronDown color={theme.colors.primary} size={14} />
-                      ) : (
-                        <ChevronUp color={theme.colors.primary} size={14} />
-                      )}
-                    </Pressable>
-                  ) : null}
-                </View>
-
-                {stepsExpanded && activeRoute.steps.length > 0 ? (
-                  <ScrollView style={{ maxHeight: 150 }}>
-                    {activeRoute.steps.map((step, idx) => (
-                      <View
-                        key={`${idx}-${step.instruction}`}
-                        style={{
-                          borderTopColor: theme.colors.border,
-                          borderTopWidth: idx > 0 ? StyleSheet.hairlineWidth : 0,
-                          flexDirection: 'row',
-                          justifyContent: 'space-between',
-                          paddingVertical: 6,
-                          gap: 8,
-                        }}
-                      >
-                        <AppText variant="caption" style={{ flex: 1 }}>
-                          {idx + 1}. {step.instruction}
-                        </AppText>
-                        {step.distanceMeters > 0 ? (
-                          <AppText variant="caption" color={theme.colors.textMuted}>
-                            {formatRouteDistance(step.distanceMeters)}
-                          </AppText>
-                        ) : null}
-                      </View>
-                    ))}
-                  </ScrollView>
-                ) : null}
-              </>
-            ) : null}
-          </Card>
-        ) : (
-          <Card
-            style={{
-              alignItems: 'center',
-              flexDirection: 'row',
-              gap: theme.spacing.sm,
-              justifyContent: 'space-between',
-            }}
-          >
-            <View style={{ flex: 1 }}>
-              <AppText variant="bodyStrong">
-                {pinnedExpenses.length > 0
-                  ? `${pinnedExpenses.length} expense pin${pinnedExpenses.length === 1 ? '' : 's'} on map`
-                  : 'No expense pins yet'}
-              </AppText>
-              <AppText variant="caption" color={theme.colors.textMuted}>
-                {readyPacksCount > 0
-                  ? `${readyPacksCount} offline region${readyPacksCount === 1 ? '' : 's'} (${formatBytes(totalCachedBytes)}) ready`
-                  : 'Download a region to use maps completely offline'}
-              </AppText>
-            </View>
-            <Button
-              icon={Download}
-              label={readyPacksCount > 0 ? 'Manage' : 'Offline'}
-              size="sm"
-              variant="soft"
-              onPress={() => {
-                loadOfflinePacks();
-                setOfflineSheetOpen(true);
-              }}
-            />
-          </Card>
-        )}
+          )}
+        </View>
       </View>
 
       {/* Offline Regions Sheet */}
@@ -2327,8 +3972,8 @@ export function OfflineMapScreen({
                           {entry.status?.completedTileCount ?? 0} tiles ·{' '}
                           {formatBytes(
                             entry.status?.completedResourceSize ??
-                              entry.status?.completedTileSize ??
-                              0,
+                            entry.status?.completedTileSize ??
+                            0,
                           )}
                         </AppText>
                       </View>
@@ -2514,6 +4159,109 @@ export function OfflineMapScreen({
           flyToPoint(fence.longitude, fence.latitude, 15);
         }}
       />
+
+      <GoaRoutesAndFuelSheet
+        visible={goaFuelSheetOpen}
+        onClose={() => setGoaFuelSheetOpen(false)}
+        connectivityMode={connectivityMode}
+        effectiveOnline={effectiveOnline}
+        networkOnline={isOnline}
+        onChangeConnectivityMode={setConnectivityMode}
+        showCngStations={showCngStations}
+        onToggleShowCng={setShowCngStations}
+        showPetrolStations={showPetrolStations}
+        onToggleShowPetrol={setShowPetrolStations}
+        hasActiveRoute={Boolean(activeRoute)}
+        routeOriginName={activeRoute?.origin.name}
+        routeDestinationName={activeRoute?.destination.name}
+        routeFuelStops={filteredRouteFuelStops}
+        refreshingStations={fetchingRouteFuel || refreshingStations}
+        onRefreshRouteFuel={() => {
+          if (activeRoute && effectiveOnline) {
+            setFetchingRouteFuel(true);
+            fetchFuelStationsAlongRouteOsm(activeRoute.coordinates, batch => {
+              setFuelStations(prev => {
+                const merged = mergeFuelStations(
+                  mergeFuelStations(VERIFIED_GOA_FUEL_STATIONS, prev),
+                  batch,
+                );
+                saveCachedFuelStations(merged);
+                return merged;
+              });
+            })
+              .catch(() => undefined)
+              .finally(() => setFetchingRouteFuel(false));
+          } else {
+            refreshLiveStations(false);
+          }
+        }}
+        onOpenRoutePlanner={() => setRoutePlannerOpen(true)}
+        onSelectStation={station => {
+          if (station.hasCng) setShowCngStations(true);
+          if (station.hasPetrol) setShowPetrolStations(true);
+          setSelectedFuelStation(station);
+          flyToPoint(station.longitude, station.latitude, 15);
+        }}
+      />
+
+      <RoutePlannerSheet
+        visible={routePlannerOpen}
+        onClose={() => setRoutePlannerOpen(false)}
+        effectiveOnline={effectiveOnline}
+        initialOrigin={
+          plannerOriginDraft ?? activeRoute?.origin ?? deviceOrigin ?? null
+        }
+        initialDestination={
+          plannerDestDraft ?? activeRoute?.destination ?? null
+        }
+        initialStops={plannerStopsDraft}
+        locationServicesDisabled={locationServicesDisabled}
+        onOpenLocationSettings={openDeviceLocationSettings}
+        onResolveCurrentLocation={async (requestPerm = true) => {
+          return fetchCurrentDevicePoint(requestPerm);
+        }}
+        onStartPickOnMap={target => {
+          setRoutePickTarget(target);
+          toast.show(
+            target === 'origin'
+              ? 'Tap anywhere on the map to set Start location'
+              : target === 'destination'
+                ? 'Tap anywhere on the map to set Destination'
+                : `Tap anywhere on the map to set Stop ${target.stopIndex + 1}`,
+            'info',
+          );
+        }}
+        onSubmitRoute={(origin, destination, stops) => {
+          startRouteTo(destination, origin, routeProfile, stops);
+        }}
+        fuelStations={fuelStations}
+      />
+
+      <MapLayersSheet
+        visible={layersSheetOpen}
+        onClose={() => setLayersSheetOpen(false)}
+        mapStyleId={mapStyleId}
+        onSelectMapStyle={id => {
+          setMapStyleId(id);
+          setLayersSheetOpen(false);
+        }}
+        showCngStations={showCngStations}
+        onToggleShowCng={setShowCngStations}
+        showPetrolStations={showPetrolStations}
+        onToggleShowPetrol={setShowPetrolStations}
+        showExpenses={showExpenses}
+        onToggleShowExpenses={setShowExpenses}
+        showMembers={showMembers}
+        onToggleShowMembers={setShowMembers}
+        showGeofences={showGeofences}
+        onToggleShowGeofences={setShowGeofences}
+        showLandmarks={showLandmarks}
+        onToggleShowLandmarks={setShowLandmarks}
+        onOpenOfflinePacks={() => {
+          loadOfflinePacks();
+          setOfflineSheetOpen(true);
+        }}
+      />
     </View>
   );
 }
@@ -2582,24 +4330,141 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 8,
   },
-  rightControls: {
-    gap: 8,
-    position: 'absolute',
-    right: 12,
-    top: '44%',
-  },
-  placesToggle: {
+  pillSearchBar: {
     alignItems: 'center',
-    borderRadius: 12,
-    borderWidth: 1,
+    borderRadius: 28,
+    elevation: 6,
+    flexDirection: 'row',
+    gap: 4,
+    minHeight: 50,
     paddingHorizontal: 8,
+    paddingVertical: 3,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.16,
+    shadowRadius: 6,
+  },
+  googleDirectionsHeader: {
+    borderRadius: 18,
+    elevation: 6,
+    gap: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 10,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.16,
+    shadowRadius: 6,
+  },
+  directionsFieldBox: {
+    alignItems: 'center',
+    backgroundColor: '#F8FAFC',
+    borderColor: '#E2E8F0',
+    borderRadius: 10,
+    borderWidth: 1,
+    flexDirection: 'row',
+    gap: 8,
+    paddingHorizontal: 10,
     paddingVertical: 6,
+  },
+  googleExploreChip: {
+    alignItems: 'center',
+    borderRadius: 20,
+    elevation: 4,
+    flexDirection: 'row',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.14,
+    shadowRadius: 4,
+  },
+  topRightLayersFab: {
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 22,
+    elevation: 5,
+    height: 44,
+    justifyContent: 'center',
+    position: 'absolute',
+    right: 14,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.2,
+    shadowRadius: 4,
+    width: 44,
   },
   bottomOverlay: {
     bottom: 0,
-    left: 12,
+    left: 0,
     position: 'absolute',
-    right: 12,
+    right: 0,
+  },
+  bottomFabColumn: {
+    alignItems: 'center',
+    alignSelf: 'flex-end',
+    gap: 10,
+    marginBottom: 12,
+    marginRight: 14,
+  },
+  circleFab: {
+    alignItems: 'center',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 24,
+    elevation: 5,
+    height: 48,
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.2,
+    shadowRadius: 5,
+    width: 48,
+  },
+  directionsFab: {
+    alignItems: 'center',
+    backgroundColor: '#1A73E8',
+    borderRadius: 16,
+    elevation: 6,
+    height: 54,
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.25,
+    shadowRadius: 6,
+    width: 54,
+  },
+  googleBottomSheet: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    elevation: 10,
+    gap: 10,
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: -2 },
+    shadowOpacity: 0.14,
+    shadowRadius: 8,
+  },
+  sheetHandle: {
+    alignSelf: 'center',
+    backgroundColor: '#CBD5E1',
+    borderRadius: 3,
+    height: 4,
+    marginBottom: 2,
+    width: 36,
+  },
+  fuelCirclePin: {
+    alignItems: 'center',
+    borderRadius: 14,
+    elevation: 4,
+    height: 26,
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 3,
+    width: 26,
   },
   expensePin: {
     borderRadius: 999,
@@ -2684,5 +4549,18 @@ const styles = StyleSheet.create({
     maxWidth: 140,
     paddingHorizontal: 8,
     paddingVertical: 3,
+  },
+  fuelPin: {
+    alignItems: 'center',
+    borderRadius: 999,
+    elevation: 4,
+    flexDirection: 'row',
+    gap: 3,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 3,
   },
 });

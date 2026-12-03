@@ -1,0 +1,64 @@
+services:
+  - type: web
+    name: tracker-api
+    runtime: docker
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    plan: free
+    autoDeployTrigger: commit
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: APP_NAME
+        value: Tracker
+      - key: APP_ENV
+        value: production
+      - key: APP_DEBUG
+        value: "false"
+      - key: APP_KEY
+        sync: false
+      - key: APP_URL
+        sync: false
+      - key: LOG_CHANNEL
+        value: stderr
+      - key: LOG_LEVEL
+        value: info
+      - key: DB_CONNECTION
+        value: pgsql
+      - key: DB_SSLMODE
+        value: require
+      - key: DATABASE_URL
+        sync: false
+      - key: SESSION_DRIVER
+        value: database
+      - key: CACHE_STORE
+        value: database
+      - key: QUEUE_CONNECTION
+        value: sync
+      - key: FILESYSTEM_DISK
+        value: s3
+      - key: FILESYSTEM_PRIVATE_DISK
+        value: s3
+      - key: FILESYSTEM_PUBLIC_DISK
+        value: public_s3
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
+      - key: AWS_DEFAULT_REGION
+        sync: false
+      - key: AWS_ENDPOINT
+        sync: false
+      - key: AWS_BUCKET
+        value: tracker-private
+      - key: AWS_PUBLIC_BUCKET
+        value: tracker-public
+      - key: AWS_PUBLIC_URL
+        sync: false
+      - key: AWS_USE_PATH_STYLE_ENDPOINT
+        value: "true"
+      - key: OCR_SPACE_ENABLED
+        value: "true"
+      - key: OCR_SPACE_ENGINE
+        value: "2"
+      - key: OCR_SPACE_API_KEY
+        sync: false

@@ -26,6 +26,7 @@ use App\Http\Controllers\Api\SettlementController;
 use App\Http\Controllers\Api\SyncController;
 use App\Http\Controllers\Api\TripController;
 use App\Http\Controllers\Api\TripTrackingController;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->middleware('throttle:api')->group(function () {
@@ -36,6 +37,27 @@ Route::prefix('v1')->middleware('throttle:api')->group(function () {
         'timezone' => config('goasplit.defaults.timezone'),
         'docs' => url('/docs/api'),
     ]));
+
+    Route::get('/health', function () {
+        try {
+            DB::select('select 1');
+
+            return response()->json([
+                'ok' => true,
+                'service' => 'Tracker API',
+                'db' => 'ok',
+                'timestamp' => now()->toIso8601String(),
+            ]);
+        } catch (\Throwable $e) {
+            report($e);
+
+            return response()->json([
+                'ok' => false,
+                'service' => 'Tracker API',
+                'db' => 'error',
+            ], 503);
+        }
+    });
 
     Route::prefix('auth')->group(function () {
         Route::post('register', [AuthController::class, 'register'])->middleware('throttle:6,1');

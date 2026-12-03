@@ -24,7 +24,7 @@ class ProcessOcrScan implements ShouldQueue
 
     public function handle(OcrScanService $scans, OcrSpaceService $ocr): void
     {
-        $scan = OcrScan::with('trip')->find($this->scanId);
+        $scan = OcrScan::with(['trip', 'receipt'])->find($this->scanId);
 
         if (! $scan || $scan->status === OcrScan::STATUS_COMPLETED) {
             return;
@@ -35,9 +35,33 @@ class ProcessOcrScan implements ShouldQueue
         }
 
         $scan->refresh();
+        $tempPath = null;
 
         try {
-            $path = Storage::disk('local')->path($scan->file_path);
+            $diskName = $scan->receipt?->disk ?: (string) config('filesystems.private_disk', 'local');
+            $disk = Storage::disk($diskName);
+            $driver = (string) config("filesystems.disks.{$diskName}.driver", 'local');
+
+            if ($driver === 'local') {
+                $path = $disk->path($scan->file_path);
+            } else {
+                if (! $disk->exists($scan->file_path)) {
+                    throw new OcrException('file_unreadable', 'The stored receipt file could not be read.', 422);
+                }
+
+                $contents = $disk->get($scan->file_path);
+                if ($contents === null) {
+                    throw new OcrException('file_unreadable', 'The stored receipt file could not be read.', 422);
+                }
+
+                $extension = pathinfo($scan->original_name ?: $scan->file_path, PATHINFO_EXTENSION);
+                $tempPath = sys_get_temp_dir().'/tracker_ocr_'.uniqid('', true).($extension ? '.'.$extension : '');
+                if (file_put_contents($tempPath, $contents) === false) {
+                    throw new OcrException('file_unreadable', 'The stored receipt file could not be read.', 422);
+                }
+                $path = $tempPath;
+            }
+
             if (! is_readable($path)) {
                 throw new OcrException('file_unreadable', 'The stored receipt file could not be read.', 422);
             }
@@ -59,6 +83,10 @@ class ProcessOcrScan implements ShouldQueue
             ));
 
             throw $exception;
+        } finally {
+            if ($tempPath && is_file($tempPath)) {
+                @unlink($tempPath);
+            }
         }
     }
 

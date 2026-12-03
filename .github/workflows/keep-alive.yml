@@ -1,0 +1,25 @@
+name: Keep Render & Supabase Awake
+
+on:
+  schedule:
+    - cron: '*/7 * * * *'
+  workflow_dispatch:
+
+jobs:
+  ping-health:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Tracker health endpoint
+        env:
+          HEALTH_URL_SECRET: ${{ secrets.RENDER_HEALTH_URL }}
+          HEALTH_URL_VAR: ${{ vars.RENDER_HEALTH_URL }}
+        run: |
+          TARGET_URL="${HEALTH_URL_SECRET:-$HEALTH_URL_VAR}"
+          if [ -z "$TARGET_URL" ]; then
+            echo "RENDER_HEALTH_URL secret/variable is not set yet; skipping keep-alive ping."
+            exit 0
+          fi
+
+          echo "Pinging ${TARGET_URL}"
+          curl -fsS --max-time 60 --retry 2 "$TARGET_URL"
+          echo ""

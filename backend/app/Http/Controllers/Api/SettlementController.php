@@ -72,8 +72,9 @@ class SettlementController extends Controller
             'screenshot' => ['sometimes', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
         ]);
 
+        $privateDisk = (string) config('filesystems.private_disk', 'local');
         $path = $request->hasFile('screenshot')
-            ? $request->file('screenshot')->store('settlements/'.$trip->uuid, 'local')
+            ? $request->file('screenshot')->store('settlements/'.$trip->uuid, $privateDisk)
             : null;
 
         $settlement = $this->settlements->create($trip, $request->user(), $data, $path);
@@ -96,14 +97,33 @@ class SettlementController extends Controller
         $this->access->requireMember($trip, $request->user());
         $this->assertBelongs($trip, $settlement);
 
-        if (! $settlement->screenshot_path || ! Storage::disk('local')->exists($settlement->screenshot_path)) {
+        $disk = $this->resolveScreenshotDisk($settlement->screenshot_path);
+        if (! $disk || ! $settlement->screenshot_path) {
             abort(404, 'No payment screenshot is available.');
         }
 
-        return Storage::disk('local')->response($settlement->screenshot_path, null, [
+        return Storage::disk($disk)->response($settlement->screenshot_path, null, [
             'Cache-Control' => 'private, max-age=300',
             'X-Content-Type-Options' => 'nosniff',
         ]);
+    }
+
+    private function resolveScreenshotDisk(?string $path): ?string
+    {
+        if (! $path) {
+            return null;
+        }
+
+        $configured = (string) config('filesystems.private_disk', 'local');
+        if (Storage::disk($configured)->exists($path)) {
+            return $configured;
+        }
+
+        if ($configured !== 'local' && Storage::disk('local')->exists($path)) {
+            return 'local';
+        }
+
+        return null;
     }
 
     public function confirm(Request $request, Trip $trip, Settlement $settlement): SettlementResource

@@ -58,6 +58,10 @@ export type AppStackParamList = {
         ocrScanId?: number;
         receiptId?: number;
         duplicateFromId?: number;
+        initialLocationName?: string;
+        initialLatitude?: number;
+        initialLongitude?: number;
+        initialTitle?: string;
       }
     | undefined;
   ReceiptGallery: { tripId: number };

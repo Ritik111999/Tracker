@@ -22,7 +22,7 @@ class TripResource extends JsonResource
             'destination' => $this->destination,
             'description' => $this->description,
             'cover_image_url' => $this->cover_image_path
-                ? Storage::disk('public')->url($this->cover_image_path)
+                ? Storage::disk((string) config('filesystems.public_disk', 'public'))->url($this->cover_image_path)
                 : null,
             'start_date' => $this->start_date->toDateString(),
             'end_date' => $this->end_date->toDateString(),

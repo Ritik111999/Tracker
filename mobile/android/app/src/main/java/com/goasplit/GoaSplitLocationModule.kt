@@ -1,21 +1,31 @@
 package com.goasplit
 
+import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
 import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
 import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import androidx.core.location.LocationManagerCompat
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
@@ -102,6 +112,124 @@ class GoaSplitLocationModule(private val reactContext: ReactApplicationContext) 
   @ReactMethod
   fun isTrackingRunning(promise: Promise) {
     promise.resolve(GoaSplitLocationBridge.isRunning)
+  }
+
+  @ReactMethod
+  fun isLocationServicesEnabled(promise: Promise) {
+    val manager = reactContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+    promise.resolve(manager != null && LocationManagerCompat.isLocationEnabled(manager))
+  }
+
+  @ReactMethod
+  fun openLocationSettings(promise: Promise) {
+    try {
+      val intent = Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      }
+      reactContext.startActivity(intent)
+      promise.resolve(true)
+    } catch (_: Exception) {
+      promise.resolve(false)
+    }
+  }
+
+  @ReactMethod
+  fun getCurrentDeviceLocation(promise: Promise) {
+    val hasFine = ContextCompat.checkSelfPermission(reactContext, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    val hasCoarse = ContextCompat.checkSelfPermission(reactContext, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    if (!hasFine && !hasCoarse) {
+      promise.resolve(null)
+      return
+    }
+
+    val manager = reactContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+    if (manager == null || !LocationManagerCompat.isLocationEnabled(manager)) {
+      promise.resolve(null)
+      return
+    }
+
+    val providers = buildList {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        add(LocationManager.FUSED_PROVIDER)
+      }
+      add(LocationManager.GPS_PROVIDER)
+      add(LocationManager.NETWORK_PROVIDER)
+      add(LocationManager.PASSIVE_PROVIDER)
+    }
+
+    var bestLocation: Location? = null
+    for (provider in providers) {
+      try {
+        val loc = manager.getLastKnownLocation(provider) ?: continue
+        if (bestLocation == null || loc.time > bestLocation.time) {
+          bestLocation = loc
+        }
+      } catch (_: Exception) {
+      }
+    }
+
+    val now = System.currentTimeMillis()
+    if (bestLocation != null && (now - bestLocation.time) < 2 * 60 * 60 * 1000L) {
+      promise.resolve(locationToWritableMap(bestLocation))
+      return
+    }
+
+    // Wait briefly for a fresh Fused/Network/GPS fix if no recent cached fix exists.
+    val mainHandler = Handler(Looper.getMainLooper())
+    var settled = false
+    lateinit var singleListener: LocationListener
+
+    val finish = { loc: Location? ->
+      if (!settled) {
+        settled = true
+        mainHandler.removeCallbacksAndMessages(null)
+        try {
+          manager.removeUpdates(singleListener)
+        } catch (_: Exception) {
+        }
+        val finalLoc = loc ?: bestLocation
+        promise.resolve(finalLoc?.let { locationToWritableMap(it) })
+      }
+    }
+
+    singleListener = object : LocationListener {
+      override fun onLocationChanged(location: Location) {
+        finish(location)
+      }
+      override fun onProviderEnabled(provider: String) {}
+      override fun onProviderDisabled(provider: String) {}
+      @Deprecated("Deprecated in API level 29")
+      override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+    }
+
+    mainHandler.post {
+      var requested = false
+      for (provider in providers) {
+        if (provider == LocationManager.PASSIVE_PROVIDER) continue
+        try {
+          if (manager.isProviderEnabled(provider)) {
+            @Suppress("DEPRECATION")
+            manager.requestSingleUpdate(provider, singleListener, Looper.getMainLooper())
+            requested = true
+          }
+        } catch (_: Exception) {
+        }
+      }
+      if (!requested) {
+        finish(bestLocation)
+      } else {
+        mainHandler.postDelayed({ finish(bestLocation) }, 2500L)
+      }
+    }
+  }
+
+  private fun locationToWritableMap(location: Location) = Arguments.createMap().apply {
+    putDouble("latitude", location.latitude)
+    putDouble("longitude", location.longitude)
+    putDouble("accuracy", location.accuracy.toDouble())
+    putDouble("speed", location.speed.toDouble())
+    putDouble("heading", location.bearing.toDouble())
+    putDouble("timestamp", location.time.toDouble())
   }
 
   @ReactMethod

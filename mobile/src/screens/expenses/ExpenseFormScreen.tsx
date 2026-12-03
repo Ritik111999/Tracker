@@ -105,7 +105,7 @@ export function ExpenseFormScreen({
   const trip = trips.find(item => item.id === tripId) ?? activeTrip;
   const baseCurrency = trip?.currency ?? 'INR';
 
-  const [title, setTitle] = useState('');
+  const [title, setTitle] = useState(route.params?.initialTitle ?? '');
   const [amount, setAmount] = useState('');
   const [currency, setCurrency] = useState(baseCurrency);
   const [exchangeRate, setExchangeRate] = useState('1');
@@ -113,9 +113,15 @@ export function ExpenseFormScreen({
   const [date, setDate] = useState(todayIso());
   const [time, setTime] = useState('');
   const [merchantName, setMerchantName] = useState('');
-  const [locationName, setLocationName] = useState('');
-  const [latitude, setLatitude] = useState<number | null>(null);
-  const [longitude, setLongitude] = useState<number | null>(null);
+  const [locationName, setLocationName] = useState(
+    route.params?.initialLocationName ?? '',
+  );
+  const [latitude, setLatitude] = useState<number | null>(
+    route.params?.initialLatitude ?? null,
+  );
+  const [longitude, setLongitude] = useState<number | null>(
+    route.params?.initialLongitude ?? null,
+  );
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('upi');
   const [notes, setNotes] = useState('');
   const [tagsText, setTagsText] = useState('');
