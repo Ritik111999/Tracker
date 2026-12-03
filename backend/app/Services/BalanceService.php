@@ -6,13 +6,17 @@ use App\Models\Expense;
 use App\Models\Settlement;
 use App\Models\Trip;
 use App\Models\TripMember;
+use App\Models\User;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class BalanceService
 {
     public function __construct(
         private SplitService $splits,
         private DebtSimplifier $simplifier,
+        private ExpenseService $expenses,
     ) {}
 
     /**
@@ -49,8 +53,26 @@ class BalanceService
             ->with(['payers', 'splits', 'refunds' => fn ($query) => $query->where('status', 'recorded')])
             ->get();
 
+        $activeMemberIds = $members
+            ->where('status', 'active')
+            ->keys()
+            ->map(fn ($id) => (int) $id)
+            ->values()
+            ->all();
+
         $totalSpent = 0;
+        $unsplitEqualExpensesCount = 0;
         foreach ($expenses as $expense) {
+            if (
+                count($activeMemberIds) >= 2 &&
+                $expense->split_method === Expense::SPLIT_EQUAL
+            ) {
+                $splitIds = $expense->splits->pluck('member_id')->map(fn ($id) => (int) $id)->all();
+                if (array_diff($activeMemberIds, $splitIds) !== []) {
+                    $unsplitEqualExpensesCount++;
+                }
+            }
+
             $effective = $this->effectiveExpense($expense);
             $totalSpent += $effective['total_minor'];
             foreach ($effective['paid'] as $memberId => $amount) {
@@ -116,6 +138,7 @@ class BalanceService
                 'settlements_confirmed_minor' => (int) $settlements->sum('amount_minor'),
                 'total_spent_minor' => $totalSpent,
                 'net_sum_minor' => $totalNet,
+                'unsplit_equal_expenses_count' => $unsplitEqualExpensesCount,
             ],
             'pairwise' => $this->decorateDebts($pairwise, $members),
             'suggestions' => $this->decorateDebts($simplified, $members),
@@ -269,6 +292,65 @@ class BalanceService
                 ] : null,
             ]);
         }, array_values($debts));
+    }
+
+    /**
+     * Re-allocate recorded expenses equally across all currently active trip members.
+     *
+     * @return array{updated_count: int, balances: array}
+     */
+    public function splitEquallyWithActiveMembers(Trip $trip, User $actor, bool $includeAll = false): array
+    {
+        $activeMemberIds = $trip->members()
+            ->where('status', 'active')
+            ->orderBy('id')
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+
+        if (count($activeMemberIds) < 2) {
+            throw ValidationException::withMessages([
+                'members' => 'Add at least two active members before splitting trip expenses.',
+            ]);
+        }
+
+        $participants = array_map(fn (int $id) => ['member_id' => $id], $activeMemberIds);
+
+        $updatedCount = DB::transaction(function () use ($trip, $actor, $activeMemberIds, $participants, $includeAll): int {
+            $expenses = Expense::query()
+                ->recorded()
+                ->where('trip_id', $trip->id)
+                ->with(['payers', 'splits', 'items.members', 'receipts'])
+                ->get();
+
+            $count = 0;
+            foreach ($expenses as $expense) {
+                if (! $includeAll && $expense->split_method !== Expense::SPLIT_EQUAL) {
+                    continue;
+                }
+
+                $splitMemberIds = $expense->splits->pluck('member_id')->map(fn ($id) => (int) $id)->all();
+                $missingActive = array_diff($activeMemberIds, $splitMemberIds);
+
+                if ($expense->split_method === Expense::SPLIT_EQUAL && $missingActive === [] && (! $includeAll || count($splitMemberIds) === count($activeMemberIds))) {
+                    continue;
+                }
+
+                $this->expenses->update($trip, $expense, $actor, [
+                    'split_method' => Expense::SPLIT_EQUAL,
+                    'participants' => $participants,
+                    'allow_duplicate' => true,
+                ]);
+                $count++;
+            }
+
+            return $count;
+        });
+
+        return [
+            'updated_count' => $updatedCount,
+            'balances' => $this->balances($trip),
+        ];
     }
 
     public function memberDetail(Trip $trip, TripMember $member): array

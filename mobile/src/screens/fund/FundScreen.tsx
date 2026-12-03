@@ -1,305 +1,344 @@
-import React, {useMemo, useState} from 'react';
-import {
-  Alert,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
-import {SafeAreaView} from 'react-native-safe-area-context';
-import {NativeStackScreenProps} from '@react-navigation/native-stack';
-import {useQueryClient} from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowDownLeft,
   ArrowLeft,
   ArrowUpRight,
-  HandCoins,
-  PiggyBank,
   RotateCcw,
-  X,
+  Wallet,
 } from 'lucide-react-native';
-import {FundApi} from '../../api';
-import {errorMessage} from '../../api/client';
-import {FundTransaction} from '../../api/types';
-import {AppStackParamList} from '../../navigation/types';
-import {useTrip} from '../../store/TripContext';
-import {useToast} from '../../store/ToastContext';
-import {useCurrentMember, useFund, useMembers} from '../../hooks/queries';
-import {useTheme, fonts, radius} from '../../theme';
+import React, { useMemo, useState } from 'react';
+import { Alert, View } from 'react-native';
+
+import { api } from '../../api/endpoints';
+import { queryKeys } from '../../api/queryKeys';
 import {
-  Avatar,
+  AmountInput,
+  AppText,
   Badge,
+  BottomSheet,
   Button,
   Card,
-  EmptyState,
+  Divider,
+  ErrorState,
   IconButton,
   Input,
+  LoadingView,
+  Screen,
   SectionHeader,
-  Skeleton,
-  Txt,
+  SelectField,
+  type SelectOption,
 } from '../../components/ui';
-import {AmountField, FormField, SelectField} from '../../components/forms';
-import {formatMoney} from '../../utils/money';
+import { formatDisplayDate } from '../../lib/date';
+import { errorMessage } from '../../lib/format';
+import { formatMinor, parseAmountToMinor } from '../../lib/money';
+import { useToast } from '../../providers/ToastProvider';
+import { useTheme } from '../../theme/ThemeProvider';
+import type { AppScreenProps } from '../../navigation/types';
 
-type FundAction = 'contribute' | 'withdraw' | 'refund';
-
-const transactionMeta: Record<string, {label: string; color: 'success' | 'danger' | 'primary' | 'warning'}> = {
-  contribution: {label: 'Contribution', color: 'success'},
-  withdrawal: {label: 'Withdrawal', color: 'warning'},
-  expense: {label: 'Expense', color: 'primary'},
-  refund: {label: 'Refund', color: 'danger'},
-  adjustment: {label: 'Adjustment', color: 'primary'},
-};
-
-export function FundScreen({navigation}: NativeStackScreenProps<AppStackParamList, 'Fund'>) {
-  const {trip} = useTrip();
-  const {colors} = useTheme();
-  const fund = useFund();
-  const members = useMembers();
-  const me = useCurrentMember();
-  const {showToast} = useToast();
+export function FundScreen({ navigation, route }: AppScreenProps<'Fund'>) {
+  const theme = useTheme();
+  const toast = useToast();
   const queryClient = useQueryClient();
-  const [action, setAction] = useState<FundAction | null>(null);
+  const { tripId } = route.params;
+
+  const [mode, setMode] = useState<'contribute' | 'withdraw' | null>(null);
+  const [memberId, setMemberId] = useState<number | null>(null);
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
-  const [memberId, setMemberId] = useState<number | undefined>(me?.id);
-  const [saving, setSaving] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
-  const currency = fund.data?.currency ?? trip?.currency ?? 'INR';
-  const transactions = useMemo(() => {
-    const raw = fund.data?.transactions;
-    if (!raw) {
-      return [] as FundTransaction[];
-    }
-    return Array.isArray(raw) ? raw : raw.data ?? [];
-  }, [fund.data?.transactions]);
 
-  const openAction = (next: FundAction) => {
-    setAction(next);
-    setAmount('');
-    setNote('');
-    setMemberId(me?.id);
-  };
+  const fundQuery = useQuery({
+    queryKey: queryKeys.fund(tripId),
+    queryFn: () => api.fund.show(tripId),
+  });
 
-  const closeAction = () => {
-    setAction(null);
-    setAmount('');
-    setNote('');
-  };
+  const membersQuery = useQuery({
+    queryKey: queryKeys.members(tripId),
+    queryFn: () => api.members.list(tripId),
+  });
+
+  const members = useMemo(
+    () => (membersQuery.data ?? []).filter(m => m.status === 'active'),
+    [membersQuery.data],
+  );
+
+  const memberOptions: SelectOption<number>[] = members.map(m => ({
+    value: m.id,
+    label: m.display_name,
+  }));
 
   const invalidate = () => {
-    queryClient.invalidateQueries({queryKey: ['fund', trip?.id]});
-    queryClient.invalidateQueries({queryKey: ['dashboard', trip?.id]});
-    queryClient.invalidateQueries({queryKey: ['balances', trip?.id]});
-    queryClient.invalidateQueries({queryKey: ['expenses', trip?.id]});
+    queryClient.invalidateQueries({ queryKey: queryKeys.fund(tripId) });
+    queryClient.invalidateQueries({ queryKey: queryKeys.dashboard(tripId) });
   };
 
-  const submit = async () => {
-    const value = Math.round(Number(amount) * 100);
-    if (!value || value <= 0) {
-      showToast('Enter an amount', 'error');
-      return;
-    }
-    setSaving(true);
-    try {
-      if (action === 'contribute') {
-        await FundApi.contribute(trip?.id as number, value, note || undefined, memberId);
-      } else if (action === 'withdraw') {
-        await FundApi.withdraw(trip?.id as number, value, note || undefined, memberId);
-      } else if (action === 'refund') {
-        const selected = memberId ?? me?.id;
-        if (!selected) {
-          showToast('Choose a member', 'error');
-          return;
-        }
-        await FundApi.refund(trip?.id as number, [{member_id: selected, amount_minor: value}], note || undefined);
+  const actionMutation = useMutation({
+    mutationFn: () => {
+      const currency = fundQuery.data?.currency ?? 'INR';
+      const minor = parseAmountToMinor(amount, currency);
+      if (!minor || minor <= 0) {
+        throw new Error('Enter an amount greater than zero.');
       }
+      if (mode === 'contribute') {
+        return api.fund.contribute(tripId, {
+          member_id: memberId ?? undefined,
+          amount_minor: minor,
+          note: note.trim() || null,
+        });
+      }
+      return api.fund.withdraw(tripId, {
+        member_id: memberId,
+        amount_minor: minor,
+        note: note.trim() || null,
+      });
+    },
+    onSuccess: () => {
       invalidate();
-      closeAction();
-      showToast('Fund updated');
-    } catch (error) {
-      showToast(errorMessage(error), 'error');
-    } finally {
-      setSaving(false);
-    }
+      setMode(null);
+      setAmount('');
+      setNote('');
+      toast.show('Trip fund updated', 'success');
+    },
+    onError: err => toast.show(errorMessage(err), 'error'),
+  });
+
+  const refundUnusedFund = () => {
+    const data = fundQuery.data;
+    if (!data || data.available_minor <= 0) return;
+    const positivePositions = data.positions.filter(p => p.amount_minor > 0);
+    if (positivePositions.length === 0) return;
+
+    // Distribute available_minor proportionally to positive positions
+    const totalPos = positivePositions.reduce((s, p) => s + p.amount_minor, 0);
+    let left = data.available_minor;
+    const allocations = positivePositions.map((p, idx) => {
+      const share =
+        idx === positivePositions.length - 1
+          ? left
+          : Math.round((data.available_minor * p.amount_minor) / totalPos);
+      left -= share;
+      return { member_id: p.member_id, amount_minor: Math.max(0, share) };
+    });
+
+    Alert.alert(
+      'Refund remaining fund?',
+      `Distributes ${formatMinor(
+        data.available_minor,
+        data.currency,
+      )} back to contributors.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Refund all',
+          onPress: () =>
+            api.fund
+              .refund(tripId, { allocations, note: 'Unused fund reconciliation' })
+              .then(() => {
+                invalidate();
+                toast.show('Unused fund refunded', 'success');
+              })
+              .catch(err => toast.show(errorMessage(err), 'error')),
+        },
+      ],
+    );
   };
 
-  const isAdmin = me?.role === 'owner' || me?.role === 'admin';
-  const memberOptions = (members.data ?? []).map(member => ({value: member.id, label: member.display_name}));
+  if (fundQuery.isPending) {
+    return <LoadingView message="Loading shared trip fund..." />;
+  }
 
-  if (fund.isLoading && !fund.data) {
+  if (fundQuery.isError || !fundQuery.data) {
     return (
-      <SafeAreaView style={{flex: 1, backgroundColor: colors.bg}} edges={['top', 'bottom']}>
-        <View style={{padding: 16}}><Skeleton height={200} /></View>
-      </SafeAreaView>
+      <Screen>
+        <ErrorState
+          error={fundQuery.error}
+          onRetry={() => fundQuery.refetch()}
+        />
+      </Screen>
     );
   }
 
-  const data = fund.data;
+  const data = fundQuery.data;
 
   return (
-    <SafeAreaView style={{flex: 1, backgroundColor: colors.bg}} edges={['top', 'bottom']}>
-      <View style={styles.header}>
-        <IconButton onPress={() => navigation.goBack()}>
-          <ArrowLeft size={20} color={colors.text} />
-        </IconButton>
-        <Txt variant="h2" style={{flex: 1, marginLeft: 8}}>Trip fund</Txt>
-        <IconButton onPress={() => navigation.navigate('Activity')}>
-          <HandCoins size={18} color={colors.text} />
-        </IconButton>
+    <Screen
+      scroll
+      refreshing={fundQuery.isRefetching}
+      onRefresh={() => fundQuery.refetch()}
+    >
+      <View
+        style={{
+          alignItems: 'center',
+          flexDirection: 'row',
+          gap: theme.spacing.md,
+          marginBottom: theme.spacing.lg,
+        }}
+      >
+        <IconButton
+          accessibilityLabel="Go back"
+          icon={ArrowLeft}
+          onPress={() => navigation.goBack()}
+          variant="surface"
+        />
+        <View style={{ flex: 1 }}>
+          <AppText variant="title">{data.fund.name || 'Shared fund'}</AppText>
+          <AppText variant="small" color={theme.colors.textMuted}>
+            Pooled advance ledger · {data.currency}
+          </AppText>
+        </View>
       </View>
 
-      <ScrollView
-        contentContainerStyle={{padding: 16, paddingBottom: 50}}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={async () => {
-              setRefreshing(true);
-              await fund.refetch();
-              setRefreshing(false);
-            }}
-            tintColor={colors.primary}
-          />
-        }>
-        <Card style={{backgroundColor: colors.primary, borderColor: colors.primary}}>
-          <View style={{flexDirection: 'row', justifyContent: 'space-between'}}>
-            <View>
-              <Txt variant="caption" color="rgba(255,255,255,0.72)">Available balance</Txt>
-              <Txt variant="hero" color="#FFFFFF" style={{marginTop: 2}}>
-                {formatMoney(data?.available_minor ?? 0, currency)}
-              </Txt>
-            </View>
-            <View style={{width: 42, height: 42, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.14)', alignItems: 'center', justifyContent: 'center'}}>
-              <PiggyBank size={21} color="#FFFFFF" />
-            </View>
-          </View>
-          <View style={{flexDirection: 'row', marginTop: 18, gap: 16}}>
-            <View style={{flex: 1}}>
-              <Txt variant="caption" color="rgba(255,255,255,0.7)">Contributed</Txt>
-              <Txt variant="small" color="#FFFFFF" style={{fontFamily: fonts.medium, marginTop: 2}}>
-                {formatMoney(data?.contributed_minor ?? 0, currency)}
-              </Txt>
-            </View>
-            <View style={{flex: 1}}>
-              <Txt variant="caption" color="rgba(255,255,255,0.7)">Spent from fund</Txt>
-              <Txt variant="small" color="#FFFFFF" style={{fontFamily: fonts.medium, marginTop: 2}}>
-                {formatMoney(data?.spent_minor ?? 0, currency)}
-              </Txt>
-            </View>
-            <View style={{flex: 1}}>
-              <Txt variant="caption" color="rgba(255,255,255,0.7)">Returned</Txt>
-              <Txt variant="small" color="#FFFFFF" style={{fontFamily: fonts.medium, marginTop: 2}}>
-                {formatMoney(data?.refunded_minor ?? 0, currency)}
-              </Txt>
-            </View>
-          </View>
-        </Card>
+      <Card tone="primary" style={{ gap: theme.spacing.sm, marginBottom: theme.spacing.lg }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <Wallet color={theme.colors.primary} size={18} />
+          <AppText variant="caption" color={theme.colors.textMuted}>
+            AVAILABLE POOL BALANCE
+          </AppText>
+        </View>
+        <AppText variant="display">
+          {formatMinor(data.available_minor, data.currency)}
+        </AppText>
+        <AppText variant="small" color={theme.colors.textMuted}>
+          Contributed {formatMinor(data.contributed_minor, data.currency)} · Spent{' '}
+          {formatMinor(data.spent_minor, data.currency)}
+        </AppText>
 
-        <View style={{flexDirection: 'row', gap: 8, marginTop: 12}}>
-          <Button title="Add money" icon={ArrowDownLeft} onPress={() => openAction('contribute')} style={{flex: 1}} size="sm" />
-          {isAdmin ? (
-            <>
-              <Button title="Refund" icon={RotateCcw} variant="soft" onPress={() => openAction('refund')} style={{flex: 1}} size="sm" />
-              <Button title="Take out" icon={ArrowUpRight} variant="soft" onPress={() => openAction('withdraw')} style={{flex: 1}} size="sm" />
-            </>
+        <View style={{ flexDirection: 'row', gap: theme.spacing.xs, marginTop: 4 }}>
+          <Button
+            icon={ArrowDownLeft}
+            label="Contribute"
+            size="sm"
+            onPress={() => setMode('contribute')}
+            style={{ flex: 1 }}
+          />
+          <Button
+            icon={ArrowUpRight}
+            label="Withdraw"
+            size="sm"
+            variant="outline"
+            onPress={() => setMode('withdraw')}
+            style={{ flex: 1 }}
+          />
+          {data.available_minor > 0 ? (
+            <Button
+              icon={RotateCcw}
+              label="Refund"
+              size="sm"
+              variant="soft"
+              onPress={refundUnusedFund}
+            />
           ) : null}
         </View>
+      </Card>
 
-        <SectionHeader title="Members" subtitle="Who has put in what" />
-        {(data?.positions ?? []).map(position => (
-          <Card key={position.member_id} style={{marginBottom: 8}}>
-            <View style={{flexDirection: 'row', alignItems: 'center'}}>
-              <Avatar name={position.display_name} url={position.avatar_url} size={36} />
-              <View style={{flex: 1, marginLeft: 10}}>
-                <Txt variant="small" style={{fontFamily: fonts.medium}}>{position.display_name}</Txt>
-                <Txt variant="caption" color={colors.muted} style={{marginTop: 1}}>
-                  In {formatMoney(position.contributed_minor, currency)} · Used {formatMoney(position.consumed_minor, currency)}
-                </Txt>
-              </View>
-              <Badge
-                label={position.position_minor >= 0 ? formatMoney(position.position_minor, currency) : `-${formatMoney(Math.abs(position.position_minor), currency)}`}
-                tone={position.position_minor >= 0 ? 'success' : 'danger'}
-              />
-            </View>
-          </Card>
-        ))}
-
-        <SectionHeader title="Fund activity" actionLabel="See all" onAction={() => navigation.navigate('Activity')} />
-        {transactions.length === 0 ? (
-          <EmptyState icon={PiggyBank} title="No fund activity yet" description="Contributions and fund-paid expenses will show up here." compact />
-        ) : (
-          transactions.slice(0, 20).map(transaction => {
-            const meta = transactionMeta[transaction.type] ?? transactionMeta.adjustment;
-            return (
-              <Card key={transaction.id} style={{marginBottom: 8}}>
-                <View style={{flexDirection: 'row', alignItems: 'center'}}>
-                  <View style={styles.txIcon}>
-                    {transaction.type === 'contribution' ? (
-                      <ArrowDownLeft size={16} color={colors.success} />
-                    ) : transaction.type === 'refund' ? (
-                      <RotateCcw size={16} color={colors.danger} />
-                    ) : (
-                      <ArrowUpRight size={16} color={colors.warning} />
-                    )}
-                  </View>
-                  <View style={{flex: 1, marginLeft: 10}}>
-                    <Txt variant="small" style={{fontFamily: fonts.medium}}>
-                      {transaction.member?.display_name ?? meta.label}
-                    </Txt>
-                    <Txt variant="caption" color={colors.muted} style={{marginTop: 1}}>
-                      {transaction.type === 'expense' && transaction.note ? transaction.note : meta.label}
-                      {transaction.created_at ? ` · ${new Date(transaction.created_at).toLocaleDateString()}` : ''}
-                    </Txt>
-                  </View>
-                  <View style={{alignItems: 'flex-end'}}>
-                    <Txt
-                      variant="small"
-                      color={transaction.type === 'contribution' ? colors.success : transaction.type === 'refund' ? colors.danger : colors.text}
-                      style={{fontFamily: fonts.medium}}>
-                      {transaction.type === 'contribution' ? '+' : '−'}{formatMoney(transaction.amount_minor, currency)}
-                    </Txt>
-                    <Badge label={meta.label} tone={meta.color} />
-                  </View>
+      {data.positions.length > 0 ? (
+        <>
+          <SectionHeader title="Remaining ownership" />
+          <Card style={{ marginBottom: theme.spacing.xl }}>
+            {data.positions.map((pos, idx) => (
+              <View key={pos.member_id}>
+                {idx > 0 ? <Divider /> : null}
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    justifyContent: 'space-between',
+                    paddingVertical: theme.spacing.sm,
+                  }}
+                >
+                  <AppText variant="bodyStrong">{pos.display_name}</AppText>
+                  <AppText variant="bodyStrong" color={theme.colors.primary}>
+                    {formatMinor(pos.amount_minor, data.currency)}
+                  </AppText>
                 </View>
-              </Card>
-            );
-          })
-        )}
-      </ScrollView>
+              </View>
+            ))}
+          </Card>
+        </>
+      ) : null}
 
-      <Modal visible={action !== null} transparent animationType="slide" onRequestClose={closeAction}>
-        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{flex: 1, justifyContent: 'flex-end'}}>
-          <Pressable style={{flex: 1, backgroundColor: 'rgba(0,0,0,0.35)'}} onPress={closeAction} />
-          <View style={[styles.sheet, {backgroundColor: colors.surface}]}>
-            <View style={{flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between'}}>
-              <Txt variant="h3">{action === 'contribute' ? 'Add to fund' : action === 'withdraw' ? 'Take out from fund' : 'Refund members'}</Txt>
-              <IconButton onPress={closeAction}>
-                <X size={18} color={colors.text} />
-              </IconButton>
+      <SectionHeader title="Fund ledger" />
+      <Card>
+        {data.transactions.length === 0 ? (
+          <AppText variant="small" color={theme.colors.textMuted}>
+            No fund transactions yet.
+          </AppText>
+        ) : (
+          data.transactions.map((tx, idx) => (
+            <View key={tx.id}>
+              {idx > 0 ? <Divider /> : null}
+              <View
+                style={{
+                  alignItems: 'center',
+                  flexDirection: 'row',
+                  justifyContent: 'space-between',
+                  paddingVertical: theme.spacing.sm,
+                }}
+              >
+                <View style={{ flex: 1, gap: 2 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <Badge
+                      label={tx.type}
+                      tone={
+                        tx.type === 'contribution'
+                          ? 'success'
+                          : tx.type === 'expense'
+                            ? 'info'
+                            : 'warning'
+                      }
+                    />
+                    {tx.member ? (
+                      <AppText variant="smallStrong">
+                        {tx.member.display_name}
+                      </AppText>
+                    ) : null}
+                  </View>
+                  <AppText variant="caption" color={theme.colors.textMuted}>
+                    {tx.note || formatDisplayDate(tx.created_at)}
+                  </AppText>
+                </View>
+                <AppText variant="bodyStrong">
+                  {formatMinor(tx.amount_minor, data.currency)}
+                </AppText>
+              </View>
             </View>
-            <View style={{marginTop: 14}}>
-              <AmountField label="Amount" value={amount} onChange={setAmount} currency={currency} />
-              <FormField label="Member">
-                <SelectField options={memberOptions} value={memberId} onChange={setMemberId} />
-              </FormField>
-              <Input label="Note (optional)" placeholder="What is this for?" value={note} onChangeText={setNote} />
-            </View>
-            <Button title={action === 'contribute' ? 'Add money' : action === 'withdraw' ? 'Withdraw' : 'Refund'} onPress={submit} loading={saving} style={{marginTop: 14}} />
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
-    </SafeAreaView>
+          ))
+        )}
+      </Card>
+
+      <BottomSheet
+        visible={mode !== null}
+        onClose={() => setMode(null)}
+        title={mode === 'contribute' ? 'Add contribution' : 'Withdraw from fund'}
+      >
+        <View style={{ gap: theme.spacing.md }}>
+          <SelectField
+            label="Member"
+            options={memberOptions}
+            value={memberId}
+            onChange={setMemberId}
+            placeholder="Select member"
+            sheetTitle="Select member"
+          />
+          <AmountInput
+            label="Amount"
+            currency={data.currency}
+            value={amount}
+            onChangeText={setAmount}
+            required
+          />
+          <Input
+            label="Note (optional)"
+            placeholder="Advance pool contribution"
+            value={note}
+            onChangeText={setNote}
+          />
+          <Button
+            label={mode === 'contribute' ? 'Record contribution' : 'Withdraw'}
+            loading={actionMutation.isPending}
+            onPress={() => actionMutation.mutate()}
+            fullWidth
+          />
+        </View>
+      </BottomSheet>
+    </Screen>
   );
 }
-
-const styles = StyleSheet.create({
-  header: {flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: 8, paddingBottom: 8},
-  txIcon: {width: 34, height: 34, borderRadius: 12, backgroundColor: 'rgba(0,0,0,0.04)', alignItems: 'center', justifyContent: 'center'},
-  sheet: {borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, paddingBottom: 34},
-});

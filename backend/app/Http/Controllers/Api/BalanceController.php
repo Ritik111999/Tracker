@@ -28,6 +28,29 @@ class BalanceController extends Controller
         ]);
     }
 
+    public function splitEqually(Request $request, Trip $trip): JsonResponse
+    {
+        $this->access->requireAdmin($trip, $request->user());
+        $this->access->requireWritable($trip);
+
+        $data = $request->validate([
+            'include_all' => ['sometimes', 'boolean'],
+        ]);
+
+        $result = $this->balances->splitEquallyWithActiveMembers(
+            $trip,
+            $request->user(),
+            (bool) ($data['include_all'] ?? false),
+        );
+
+        return response()->json([
+            'currency' => $trip->currency,
+            'updated_count' => $result['updated_count'],
+            'balances' => $result['balances'],
+            'generated_at' => now()->toIso8601String(),
+        ]);
+    }
+
     public function member(Request $request, Trip $trip, TripMember $member): JsonResponse
     {
         $this->access->requireMember($trip, $request->user());

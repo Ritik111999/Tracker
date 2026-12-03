@@ -98,6 +98,7 @@ Route::prefix('v1')->middleware('throttle:api')->group(function () {
         Route::get('trips/{trip}/refunds/{refund}/receipt', [RefundController::class, 'receipt'])->name('refunds.receipt');
 
         Route::get('trips/{trip}/balances', [BalanceController::class, 'index']);
+        Route::post('trips/{trip}/balances/split-equally', [BalanceController::class, 'splitEqually']);
         Route::get('trips/{trip}/balances/members/{member}', [BalanceController::class, 'member']);
 
         Route::get('trips/{trip}/settlements', [SettlementController::class, 'index']);

@@ -25,6 +25,7 @@ class TripMemberResource extends JsonResource
                 'name' => $this->user->name,
                 'email' => $this->user->email,
                 'avatar_url' => $this->user->avatarUrl(),
+                'upi_id' => $this->user->upi_id,
             ] : null),
             'created_at' => $this->created_at?->toIso8601String(),
         ];

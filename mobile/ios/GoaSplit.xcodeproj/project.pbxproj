@@ -7,12 +7,12 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		11A8BD88991782A3E1441FE0 /* libPods-GoaSplit.a in Frameworks */ = {isa = PBXBuildFile; fileRef = F20FE93F6CA6CEE4FDCF97C6 /* libPods-GoaSplit.a */; };
 		13B07FBF1A68108700A75B9A /* Images.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 13B07FB51A68108700A75B9A /* Images.xcassets */; };
+		3C07DE174E0D71380123A3E2 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 13B07FB81A68108700A75B9A /* PrivacyInfo.xcprivacy */; };
 		761780ED2CA45674006654EE /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 761780EC2CA45674006654EE /* AppDelegate.swift */; };
 		761780EF2CA45674006654EF /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 761780EE2CA45674006654EF /* SceneDelegate.swift */; };
 		81AB9BB82411601600AC10FF /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */; };
-		B3E0B3E5A78C34AE02DB3084 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 13B07FB81A68108700A75B9A /* PrivacyInfo.xcprivacy */; };
+		FF474004439E441979D2D181 /* libPods-GoaSplit.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 40F1FC10F2DD147C9E17A8AD /* libPods-GoaSplit.a */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -20,12 +20,12 @@
 		13B07FB51A68108700A75B9A /* Images.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = Images.xcassets; path = GoaSplit/Images.xcassets; sourceTree = "<group>"; };
 		13B07FB61A68108700A75B9A /* Info.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = Info.plist; path = GoaSplit/Info.plist; sourceTree = "<group>"; };
 		13B07FB81A68108700A75B9A /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = PrivacyInfo.xcprivacy; path = GoaSplit/PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		38B11C9198A1FD8B6082D70A /* Pods-GoaSplit.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-GoaSplit.debug.xcconfig"; path = "Target Support Files/Pods-GoaSplit/Pods-GoaSplit.debug.xcconfig"; sourceTree = "<group>"; };
+		40F1FC10F2DD147C9E17A8AD /* libPods-GoaSplit.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = "libPods-GoaSplit.a"; sourceTree = BUILT_PRODUCTS_DIR; };
 		761780EC2CA45674006654EE /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppDelegate.swift; path = GoaSplit/AppDelegate.swift; sourceTree = "<group>"; };
 		761780EE2CA45674006654EF /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SceneDelegate.swift; path = GoaSplit/SceneDelegate.swift; sourceTree = "<group>"; };
 		81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.storyboard; name = LaunchScreen.storyboard; path = GoaSplit/LaunchScreen.storyboard; sourceTree = "<group>"; };
-		895CC852671C3761DC57BB95 /* Pods-GoaSplit.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-GoaSplit.release.xcconfig"; path = "Target Support Files/Pods-GoaSplit/Pods-GoaSplit.release.xcconfig"; sourceTree = "<group>"; };
-		CD896A2C2943B2EBF2C50574 /* Pods-GoaSplit.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-GoaSplit.debug.xcconfig"; path = "Target Support Files/Pods-GoaSplit/Pods-GoaSplit.debug.xcconfig"; sourceTree = "<group>"; };
-		F20FE93F6CA6CEE4FDCF97C6 /* libPods-GoaSplit.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = "libPods-GoaSplit.a"; sourceTree = BUILT_PRODUCTS_DIR; };
+		F39C22C0BB77074DE9D74F04 /* Pods-GoaSplit.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-GoaSplit.release.xcconfig"; path = "Target Support Files/Pods-GoaSplit/Pods-GoaSplit.release.xcconfig"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -33,7 +33,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				11A8BD88991782A3E1441FE0 /* libPods-GoaSplit.a in Frameworks */,
+				FF474004439E441979D2D181 /* libPods-GoaSplit.a in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -56,19 +56,9 @@
 		2D16E6871FA4F8E400B85C8A /* Frameworks */ = {
 			isa = PBXGroup;
 			children = (
-				F20FE93F6CA6CEE4FDCF97C6 /* libPods-GoaSplit.a */,
+				40F1FC10F2DD147C9E17A8AD /* libPods-GoaSplit.a */,
 			);
 			name = Frameworks;
-			sourceTree = "<group>";
-		};
-		2E4FD5B80DF171224E9B58EF /* Pods */ = {
-			isa = PBXGroup;
-			children = (
-				CD896A2C2943B2EBF2C50574 /* Pods-GoaSplit.debug.xcconfig */,
-				895CC852671C3761DC57BB95 /* Pods-GoaSplit.release.xcconfig */,
-			);
-			name = Pods;
-			path = Pods;
 			sourceTree = "<group>";
 		};
 		832341AE1AAA6A7D00B99B32 /* Libraries */ = {
@@ -85,7 +75,7 @@
 				832341AE1AAA6A7D00B99B32 /* Libraries */,
 				83CBBA001A601CBA00E9B192 /* Products */,
 				2D16E6871FA4F8E400B85C8A /* Frameworks */,
-				2E4FD5B80DF171224E9B58EF /* Pods */,
+				B27CBB3983F8B279AB9EA79C /* Pods */,
 			);
 			indentWidth = 2;
 			sourceTree = "<group>";
@@ -100,6 +90,16 @@
 			name = Products;
 			sourceTree = "<group>";
 		};
+		B27CBB3983F8B279AB9EA79C /* Pods */ = {
+			isa = PBXGroup;
+			children = (
+				38B11C9198A1FD8B6082D70A /* Pods-GoaSplit.debug.xcconfig */,
+				F39C22C0BB77074DE9D74F04 /* Pods-GoaSplit.release.xcconfig */,
+			);
+			name = Pods;
+			path = Pods;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -107,13 +107,13 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 13B07F931A680F5B00A75B9A /* Build configuration list for PBXNativeTarget "GoaSplit" */;
 			buildPhases = (
-				BF610A9A0DDAA37AF819799F /* [CP] Check Pods Manifest.lock */,
+				5C7FC204F894387ABF5F9DF5 /* [CP] Check Pods Manifest.lock */,
 				13B07F871A680F5B00A75B9A /* Sources */,
 				13B07F8C1A680F5B00A75B9A /* Frameworks */,
 				13B07F8E1A680F5B00A75B9A /* Resources */,
 				00DD1BFF1BD5951E006B06BC /* Bundle React Native code and images */,
-				88A8BC6AF95F3B6E944D15CF /* [CP] Embed Pods Frameworks */,
-				E678627A3D48B321FF6766FD /* [CP] Copy Pods Resources */,
+				71C8ED29DAD489ADFAF2633B /* [CP] Embed Pods Frameworks */,
+				4E14892D4B1E9A28D8AEC240 /* [CP] Copy Pods Resources */,
 			);
 			buildRules = (
 			);
@@ -162,7 +162,7 @@
 			files = (
 				81AB9BB82411601600AC10FF /* LaunchScreen.storyboard in Resources */,
 				13B07FBF1A68108700A75B9A /* Images.xcassets in Resources */,
-				B3E0B3E5A78C34AE02DB3084 /* PrivacyInfo.xcprivacy in Resources */,
+				3C07DE174E0D71380123A3E2 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -185,24 +185,24 @@
 			shellPath = /bin/sh;
 			shellScript = "set -e\n\nWITH_ENVIRONMENT=\"$REACT_NATIVE_PATH/scripts/xcode/with-environment.sh\"\nREACT_NATIVE_XCODE=\"$REACT_NATIVE_PATH/scripts/react-native-xcode.sh\"\n\n/bin/sh -c \"\\\"$WITH_ENVIRONMENT\\\" \\\"$REACT_NATIVE_XCODE\\\"\"\n";
 		};
-		88A8BC6AF95F3B6E944D15CF /* [CP] Embed Pods Frameworks */ = {
+		4E14892D4B1E9A28D8AEC240 /* [CP] Copy Pods Resources */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
 			);
 			inputFileListPaths = (
-				"${PODS_ROOT}/Target Support Files/Pods-GoaSplit/Pods-GoaSplit-frameworks-${CONFIGURATION}-input-files.xcfilelist",
+				"${PODS_ROOT}/Target Support Files/Pods-GoaSplit/Pods-GoaSplit-resources-${CONFIGURATION}-input-files.xcfilelist",
 			);
-			name = "[CP] Embed Pods Frameworks";
+			name = "[CP] Copy Pods Resources";
 			outputFileListPaths = (
-				"${PODS_ROOT}/Target Support Files/Pods-GoaSplit/Pods-GoaSplit-frameworks-${CONFIGURATION}-output-files.xcfilelist",
+				"${PODS_ROOT}/Target Support Files/Pods-GoaSplit/Pods-GoaSplit-resources-${CONFIGURATION}-output-files.xcfilelist",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-GoaSplit/Pods-GoaSplit-frameworks.sh\"\n";
+			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-GoaSplit/Pods-GoaSplit-resources.sh\"\n";
 			showEnvVarsInLog = 0;
 		};
-		BF610A9A0DDAA37AF819799F /* [CP] Check Pods Manifest.lock */ = {
+		5C7FC204F894387ABF5F9DF5 /* [CP] Check Pods Manifest.lock */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -224,21 +224,21 @@
 			shellScript = "diff \"${PODS_PODFILE_DIR_PATH}/Podfile.lock\" \"${PODS_ROOT}/Manifest.lock\" > /dev/null\nif [ $? != 0 ] ; then\n    # print error to STDERR\n    echo \"error: The sandbox is not in sync with the Podfile.lock. Run 'pod install' or update your CocoaPods installation.\" >&2\n    exit 1\nfi\n# This output is used by Xcode 'outputs' to avoid re-running this script phase.\necho \"SUCCESS\" > \"${SCRIPT_OUTPUT_FILE_0}\"\n";
 			showEnvVarsInLog = 0;
 		};
-		E678627A3D48B321FF6766FD /* [CP] Copy Pods Resources */ = {
+		71C8ED29DAD489ADFAF2633B /* [CP] Embed Pods Frameworks */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
 			);
 			inputFileListPaths = (
-				"${PODS_ROOT}/Target Support Files/Pods-GoaSplit/Pods-GoaSplit-resources-${CONFIGURATION}-input-files.xcfilelist",
+				"${PODS_ROOT}/Target Support Files/Pods-GoaSplit/Pods-GoaSplit-frameworks-${CONFIGURATION}-input-files.xcfilelist",
 			);
-			name = "[CP] Copy Pods Resources";
+			name = "[CP] Embed Pods Frameworks";
 			outputFileListPaths = (
-				"${PODS_ROOT}/Target Support Files/Pods-GoaSplit/Pods-GoaSplit-resources-${CONFIGURATION}-output-files.xcfilelist",
+				"${PODS_ROOT}/Target Support Files/Pods-GoaSplit/Pods-GoaSplit-frameworks-${CONFIGURATION}-output-files.xcfilelist",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-GoaSplit/Pods-GoaSplit-resources.sh\"\n";
+			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-GoaSplit/Pods-GoaSplit-frameworks.sh\"\n";
 			showEnvVarsInLog = 0;
 		};
 /* End PBXShellScriptBuildPhase section */
@@ -258,7 +258,7 @@
 /* Begin XCBuildConfiguration section */
 		13B07F941A680F5B00A75B9A /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = CD896A2C2943B2EBF2C50574 /* Pods-GoaSplit.debug.xcconfig */;
+			baseConfigurationReference = 38B11C9198A1FD8B6082D70A /* Pods-GoaSplit.debug.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
@@ -288,7 +288,7 @@
 		};
 		13B07F951A680F5B00A75B9A /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = 895CC852671C3761DC57BB95 /* Pods-GoaSplit.release.xcconfig */;
+			baseConfigurationReference = F39C22C0BB77074DE9D74F04 /* Pods-GoaSplit.release.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_MODULES = YES;

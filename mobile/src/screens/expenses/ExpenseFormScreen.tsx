@@ -1,1228 +1,1192 @@
-import React, {useEffect, useMemo, useRef, useState} from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Alert,
-  Image,
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
-import {SafeAreaView} from 'react-native-safe-area-context';
-import {NativeStackScreenProps} from '@react-navigation/native-stack';
-import {useQuery, useQueryClient} from '@tanstack/react-query';
-import {launchImageLibrary} from 'react-native-image-picker';
-import {
-  ArrowLeft,
-  Camera,
-  Check,
-  ChevronDown,
-  ImagePlus,
-  Plus,
-  ReceiptText,
-  ScanLine,
-  Trash2,
-  X,
+  BookmarkPlus,
+  Calculator,
+  ChevronLeft,
+  Clock,
+  FileCheck2,
+  MapPin,
+  Store,
+  Tag,
 } from 'lucide-react-native';
-import {ExpenseApi, OcrApi, ReceiptApi, UploadFile} from '../../api';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Alert, ScrollView, View } from 'react-native';
+
+import { isApiError } from '../../api/client';
+import { api } from '../../api/endpoints';
+import { queryKeys } from '../../api/queryKeys';
+import type {
+  ExpensePayload,
+  LocalFile,
+  OcrScan,
+  ParsedReceipt,
+  ParticipantPayload,
+  PayerPayload,
+  PaymentMethod,
+  SplitMethod,
+} from '../../api/types';
+import { CalculatorSheet } from '../../components/expenses/CalculatorSheet';
+import { MultiPayerCard } from '../../components/expenses/MultiPayerCard';
+import { ReceiptOcrCard } from '../../components/expenses/ReceiptOcrCard';
 import {
-  errorMessage,
-  isDuplicateError,
-  isNetworkError,
-} from '../../api/client';
-import {Expense, OcrScan} from '../../api/types';
-import {AppStackParamList} from '../../navigation/types';
-import {useTrip} from '../../store/TripContext';
-import {useToast} from '../../store/ToastContext';
-import {useOffline} from '../../store/OfflineContext';
+  buildAdditionalCharges,
+  buildItemPayloads,
+  prefillSplitFields,
+  SplitEditorCard,
+  type ItemDraft,
+} from '../../components/expenses/SplitEditorCard';
 import {
-  useCategories,
-  useCurrentMember,
-  useFund,
-  useMembers,
-} from '../../hooks/queries';
-import {useTheme, fonts, radius} from '../../theme';
-import {
-  Avatar,
+  AmountInput,
+  AppText,
   Badge,
+  BottomSheet,
   Button,
   Card,
   Chip,
+  DateField,
   IconButton,
   Input,
-  ModalSheet,
-  SegmentedControl,
-  Txt,
+  Screen,
+  SelectField,
+  Skeleton,
+  SwitchRow,
+  type SelectOption,
 } from '../../components/ui';
-import {AmountField, DateField, FormField, SelectField} from '../../components/forms';
+import { todayIso } from '../../lib/date';
+import { errorMessage } from '../../lib/format';
 import {
-  computeItemizedSplits,
-  computeSplits,
-  DraftCharge,
-  DraftItem,
-  splitMethodLabel,
-  SplitMethod,
-  SplitResult,
-} from '../../utils/splits';
-import {formatMoney, fromMinor, toMinor, convertToBase} from '../../utils/money';
-import {formatDate, nowTime, todayISO} from '../../utils/dates';
+  formatMinor,
+  minorToDecimal,
+  parseAmountToMinor,
+  SUPPORTED_CURRENCIES,
+} from '../../lib/money';
 import {
-  generateUuid,
-  PAYMENT_METHODS,
-  paymentMethodLabel,
-  SPLIT_METHODS,
-} from '../../utils/format';
-import {enqueueExpense} from '../../offline/queue';
+  registerLocationPickListener,
+  toCoord,
+} from '../../lib/offlineMaps';
+import { computeClientSplit } from '../../lib/splitCalculator';
+import { useAuth } from '../../providers/AuthProvider';
+import { useOfflineQueue } from '../../providers/OfflineQueueProvider';
+import { useToast } from '../../providers/ToastProvider';
+import { useTrips } from '../../providers/TripProvider';
+import { useTheme } from '../../theme/ThemeProvider';
+import type { AppScreenProps } from '../../navigation/types';
 
-const CURRENCIES = ['INR', 'USD', 'EUR', 'GBP', 'AED', 'SGD', 'THB', 'LKR', 'JPY'];
+const PAYMENT_METHODS: SelectOption<PaymentMethod>[] = [
+  { value: 'upi', label: 'UPI' },
+  { value: 'cash', label: 'Cash' },
+  { value: 'debit_card', label: 'Debit card' },
+  { value: 'credit_card', label: 'Credit card' },
+  { value: 'bank_transfer', label: 'Bank transfer' },
+  { value: 'other', label: 'Other' },
+];
 
-type PayerMode = 'single' | 'multiple' | 'fund';
-interface PayerDraft {
-  memberId?: number;
-  amount: string;
-}
+const CURRENCY_OPTIONS: SelectOption<string>[] = SUPPORTED_CURRENCIES.map(
+  code => ({ value: code, label: code }),
+);
 
-type ParticipantValues = Record<number, string>;
-
-function uid(): string {
-  return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-}
-
-function numberOrZero(value: string): number {
-  const parsed = Number.parseFloat(value.replace(',', '.'));
-  return Number.isFinite(parsed) ? parsed : 0;
-}
-
-export function ExpenseFormScreen({navigation, route}: NativeStackScreenProps<AppStackParamList, 'ExpenseForm'>) {
-  const {trip} = useTrip();
-  const {colors} = useTheme();
-  const {showToast} = useToast();
-  const {online} = useOffline();
+export function ExpenseFormScreen({
+  navigation,
+  route,
+}: AppScreenProps<'ExpenseForm'>) {
+  const theme = useTheme();
+  const toast = useToast();
   const queryClient = useQueryClient();
-  const membersQuery = useMembers();
-  const categoriesQuery = useCategories();
-  const me = useCurrentMember();
-  const fundQuery = useFund();
-  const currency = trip?.currency ?? 'INR';
+  const { user } = useAuth();
+  const { trips, activeTrip } = useTrips();
+  const { enqueueExpense, isOnline } = useOfflineQueue();
+
+  const tripId = route.params?.tripId ?? activeTrip?.id ?? null;
   const expenseId = route.params?.expenseId;
-  const duplicateId = route.params?.duplicateId;
-  const scanId = route.params?.scanId;
-  const isPersonal = route.params?.personal;
+  const duplicateFromId = route.params?.duplicateFromId;
+  const initialScanId = route.params?.ocrScanId;
+  const initialReceiptId = route.params?.receiptId;
+
+  const trip = trips.find(item => item.id === tripId) ?? activeTrip;
+  const baseCurrency = trip?.currency ?? 'INR';
+
+  const [title, setTitle] = useState('');
+  const [amount, setAmount] = useState('');
+  const [currency, setCurrency] = useState(baseCurrency);
+  const [exchangeRate, setExchangeRate] = useState('1');
+  const [categoryId, setCategoryId] = useState(0);
+  const [date, setDate] = useState(todayIso());
+  const [time, setTime] = useState('');
+  const [merchantName, setMerchantName] = useState('');
+  const [locationName, setLocationName] = useState('');
+  const [latitude, setLatitude] = useState<number | null>(null);
+  const [longitude, setLongitude] = useState<number | null>(null);
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('upi');
+  const [notes, setNotes] = useState('');
+  const [tagsText, setTagsText] = useState('');
+  const [saveAsDraft, setSaveAsDraft] = useState(false);
+  const [invoiceNumber, setInvoiceNumber] = useState<string | null>(null);
+  const [showMoreDetails, setShowMoreDetails] = useState(false);
+
+  // Payers
+  const [multiPayerMode, setMultiPayerMode] = useState(false);
+  const [paidBy, setPaidBy] = useState<number | null>(null);
+  const [payerAmounts, setPayerAmounts] = useState<Record<number, string>>({});
+  const [payFromFund, setPayFromFund] = useState(false);
+  const [fundAmount, setFundAmount] = useState('');
+
+  // Splits
+  const [splitMethod, setSplitMethod] = useState<SplitMethod>('equal');
+  const [participantIds, setParticipantIds] = useState<number[]>([]);
+  const [exactValues, setExactValues] = useState<Record<number, string>>({});
+  const [percentValues, setPercentValues] = useState<Record<number, string>>({});
+  const [shareValues, setShareValues] = useState<Record<number, number>>({});
+  const [adjustmentValues, setAdjustmentValues] = useState<
+    Record<number, string>
+  >({});
+
+  // Itemized
+  const [items, setItems] = useState<ItemDraft[]>([]);
+  const [cgst, setCgst] = useState('');
+  const [sgst, setSgst] = useState('');
+  const [serviceCharge, setServiceCharge] = useState('');
+  const [tip, setTip] = useState('');
+  const [discount, setDiscount] = useState('');
+  const [chargeDistribution, setChargeDistribution] = useState<
+    'proportional' | 'equal'
+  >('proportional');
+
+  // Receipts & OCR
+  const [localFiles, setLocalFiles] = useState<LocalFile[]>([]);
+  const [uploadedReceiptIds, setUploadedReceiptIds] = useState<number[]>(
+    initialReceiptId ? [initialReceiptId] : [],
+  );
+  const [ocrScan, setOcrScan] = useState<OcrScan | null>(null);
+  const [ocrLoading, setOcrLoading] = useState(false);
+
+  // Helpers / Modals
+  const [calcOpen, setCalcOpen] = useState(false);
+  const [saveTemplateOpen, setSaveTemplateOpen] = useState(false);
+  const [templateName, setTemplateName] = useState('');
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [initialized, setInitialized] = useState(false);
+
+  const membersQuery = useQuery({
+    queryKey: queryKeys.members(tripId ?? 0),
+    queryFn: () => api.members.list(tripId as number),
+    enabled: tripId !== null,
+  });
+
+  const categoriesQuery = useQuery({
+    queryKey: queryKeys.categories(tripId ?? 0),
+    queryFn: () => api.categories.list(tripId as number),
+    enabled: tripId !== null,
+  });
+
+  const fundQuery = useQuery({
+    queryKey: queryKeys.fund(tripId ?? 0),
+    queryFn: () => api.fund.show(tripId as number),
+    enabled: tripId !== null,
+  });
+
+  const templatesQuery = useQuery({
+    queryKey: queryKeys.templates(tripId ?? 0),
+    queryFn: () => api.templates.list(tripId as number),
+    enabled: tripId !== null && !expenseId,
+  });
+
+  const savedGroupsQuery = useQuery({
+    queryKey: queryKeys.savedSplitGroups(tripId ?? 0),
+    queryFn: () => api.savedSplitGroups.list(tripId as number),
+    enabled: tripId !== null,
+  });
+
+  const sourceExpenseId = expenseId ?? duplicateFromId;
+  const expenseQuery = useQuery({
+    queryKey: queryKeys.expense(tripId ?? 0, sourceExpenseId ?? 0),
+    queryFn: () =>
+      api.expenses.get(tripId as number, sourceExpenseId as number),
+    enabled: tripId !== null && sourceExpenseId !== undefined,
+  });
+
+  const initialScanQuery = useQuery({
+    queryKey: ['ocr-scan', tripId ?? 0, initialScanId ?? 0],
+    queryFn: () => api.ocr.get(tripId as number, initialScanId as number),
+    enabled: tripId !== null && initialScanId !== undefined,
+  });
 
   const members = useMemo(
     () => (membersQuery.data ?? []).filter(member => member.status === 'active'),
     [membersQuery.data],
   );
 
-  const sourceQuery = useQuery({
-    queryKey: ['expenseSource', trip?.id, expenseId ?? duplicateId],
-    queryFn: () => ExpenseApi.show(trip?.id as number, (expenseId ?? duplicateId) as number),
-    enabled: !!trip?.id && !!(expenseId ?? duplicateId),
-  });
-  const scanQuery = useQuery({
-    queryKey: ['ocrScan', trip?.id, scanId],
-    queryFn: () => OcrApi.show(trip?.id as number, scanId as number),
-    enabled: !!trip?.id && !!scanId,
-  });
-
-  const [title, setTitle] = useState('');
-  const [amount, setAmount] = useState('');
-  const [expenseCurrency, setExpenseCurrency] = useState(currency);
-  const [exchangeRate, setExchangeRate] = useState('');
-  const [categoryId, setCategoryId] = useState<number | undefined>();
-  const [date, setDate] = useState(route.params?.date ?? todayISO());
-  const [time, setTime] = useState(nowTime());
-  const [merchant, setMerchant] = useState('');
-  const [description, setDescription] = useState('');
-  const [notes, setNotes] = useState('');
-  const [invoiceNumber, setInvoiceNumber] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState('cash');
-  const [splitMethod, setSplitMethod] = useState<SplitMethod>('equal');
-  const [selectedIds, setSelectedIds] = useState<number[]>([]);
-  const [exactValues, setExactValues] = useState<ParticipantValues>({});
-  const [percentValues, setPercentValues] = useState<ParticipantValues>({});
-  const [shareValues, setShareValues] = useState<ParticipantValues>({});
-  const [adjustValues, setAdjustValues] = useState<ParticipantValues>({});
-  const [payerMode, setPayerMode] = useState<PayerMode>('single');
-  const [payerId, setPayerId] = useState<number | undefined>();
-  const [multiPayers, setMultiPayers] = useState<PayerDraft[]>([{memberId: undefined, amount: ''}]);
-  const [receiptIds, setReceiptIds] = useState<number[]>([]);
-  const [receiptMeta, setReceiptMeta] = useState<Array<{id: number; name: string}>>([]);
-  const [items, setItems] = useState<DraftItem[]>([]);
-  const [charges, setCharges] = useState<DraftCharge[]>([]);
-  const [discount, setDiscount] = useState('');
-  const [roundOff, setRoundOff] = useState('');
-  const [itemModalOpen, setItemModalOpen] = useState(false);
-  const [chargeModalOpen, setChargeModalOpen] = useState(false);
-  const [editingItemId, setEditingItemId] = useState<string | null>(null);
-  const [itemDraft, setItemDraft] = useState({
-    name: '',
-    quantity: '1',
-    price: '',
-    discount: '',
-    memberIds: [] as number[],
-  });
-  const [chargeDraft, setChargeDraft] = useState<{type: DraftCharge['type']; label: string; amount: string; distribution: 'equal' | 'proportional'}>(
-    {type: 'service_charge', label: 'Service charge', amount: '', distribution: 'proportional'},
-  );
-  const [payerSheetOpen, setPayerSheetOpen] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [uploading, setUploading] = useState(false);
-  const hydrated = useRef(false);
-  const clientUuid = useRef(generateUuid());
-  const version = useRef<number | undefined>(undefined);
-
+  // Default initialization
   useEffect(() => {
-    if (!me?.id || hydrated.current) {
+    if (initialized || sourceExpenseId !== undefined || members.length === 0) {
       return;
     }
-    setPayerId(me.id);
-    setSelectedIds(members.map(member => member.id));
-  }, [me?.id, members]);
+    const mine = members.find(member => member.user_id === user?.id);
+    setPaidBy(current => current ?? mine?.id ?? members[0].id);
+    setParticipantIds(current =>
+      current.length > 0 ? current : members.map(member => member.id),
+    );
+    setInitialized(true);
+  }, [initialized, members, sourceExpenseId, user?.id]);
 
+  // Populate from existing expense (edit or duplicate)
   useEffect(() => {
-    if (hydrated.current || !sourceQuery.data) {
+    const expense = expenseQuery.data;
+    if (!expense || initialized || members.length === 0) {
       return;
     }
-    const expense = sourceQuery.data;
-    hydrated.current = true;
-    setTitle(duplicateId ? `${expense.title} (copy)` : expense.title);
-    setAmount(fromMinor(expense.amount_minor, expense.currency));
-    setExpenseCurrency(expense.currency);
-    if (expense.currency !== currency) {
-      setExchangeRate(String(expense.exchange_rate ?? ''));
-    }
-    setCategoryId(expense.category_id ?? undefined);
-    setDate(duplicateId ? todayISO() : expense.transaction_date);
-    setTime(expense.transaction_time?.slice(0, 5) ?? nowTime());
-    setMerchant(expense.merchant_name ?? '');
-    setDescription(expense.description ?? '');
-    setNotes(expense.notes ?? '');
-    setInvoiceNumber(expense.invoice_number ?? '');
+    setTitle(expense.title);
+    setAmount(minorToDecimal(expense.amount_minor, expense.currency));
+    setCurrency(expense.currency);
+    setExchangeRate(expense.exchange_rate || '1');
+    setCategoryId(expense.category_id ?? 0);
+    setDate(duplicateFromId ? todayIso() : expense.transaction_date);
+    setTime(expense.transaction_time ?? '');
+    setMerchantName(expense.merchant_name ?? '');
+    setLocationName(expense.location_name ?? '');
+    setLatitude(toCoord(expense.latitude));
+    setLongitude(toCoord(expense.longitude));
     setPaymentMethod(expense.payment_method);
-    setSplitMethod((expense.split_method as SplitMethod) ?? 'equal');
-    setSelectedIds((expense.splits ?? []).map(split => split.member_id));
-    setExactValues(
-      Object.fromEntries((expense.splits ?? []).map(split => [split.member_id, fromMinor(split.amount_minor, currency)])),
-    );
-    setPercentValues(
-      Object.fromEntries(
-        (expense.splits ?? []).map(split => [
-          split.member_id,
-          split.percentage != null ? String(Number(split.percentage)) : '',
-        ]),
-      ),
-    );
-    setShareValues(
-      Object.fromEntries((expense.splits ?? []).map(split => [split.member_id, split.shares != null ? String(split.shares) : ''])),
-    );
-    setAdjustValues(
-      Object.fromEntries(
-        (expense.splits ?? []).map(split => [split.member_id, fromMinor(split.adjustment_minor, currency)]),
-      ),
-    );
-    const payers = expense.payers ?? [];
-    if (payers.some(payer => payer.payer_type === 'fund')) {
-      setPayerMode('fund');
-    } else if (payers.length > 1) {
-      setPayerMode('multiple');
-      setMultiPayers(
-        payers.map(payer => ({
-          memberId: payer.member_id ?? undefined,
-          amount: fromMinor(payer.amount_minor, currency),
-        })),
-      );
-    } else {
-      setPayerMode('single');
-      setPayerId(payers[0]?.member_id ?? undefined);
-    }
-    setReceiptIds((expense.receipts ?? []).map(receipt => receipt.id));
-    setReceiptMeta((expense.receipts ?? []).map(receipt => ({id: receipt.id, name: receipt.original_name})));
-    if (expense.split_method === 'itemized') {
-      setItems(
-        (expense.items ?? []).map(item => ({
-          id: uid(),
-          name: item.name,
-          quantity: String(item.quantity),
-          unit_price_minor: item.unit_price_minor,
-          discount_minor: item.discount_minor,
-          member_ids: item.members.map(member => member.member_id),
-          split_method: item.split_method === 'individual' ? 'individual' : 'equal',
-          amounts: Object.fromEntries(item.members.map(member => [member.member_id, member.amount_minor])),
-        })),
-      );
-      const chargeRows = Array.isArray(expense.additional_charges) ? expense.additional_charges : [];
-      setCharges(
-        chargeRows.map((charge: any) => ({
-          id: uid(),
-          type: charge.type ?? 'other',
-          label: charge.label ?? 'Charge',
-          amount_minor: Number(charge.amount_minor ?? 0),
-          distribution: charge.distribution ?? 'equal',
-        })),
-      );
-      setDiscount(expense.discount_minor ? fromMinor(expense.discount_minor, currency) : '');
-      setRoundOff(expense.round_off_minor ? fromMinor(expense.round_off_minor, currency) : '');
-    }
-    version.current = expense.version;
-    clientUuid.current = duplicateId ? generateUuid() : expense.uuid;
-  }, [sourceQuery.data, duplicateId, currency]);
+    setNotes(expense.notes ?? '');
+    setTagsText((expense.tags ?? []).join(', '));
+    setSaveAsDraft(expense.status === 'draft');
+    setSplitMethod(expense.split_method);
+    setInvoiceNumber(expense.invoice_number ?? null);
 
+    const memberPayers = (expense.payers ?? []).filter(
+      p => p.payer_type === 'member' && p.member_id !== null,
+    );
+    const fundPayer = (expense.payers ?? []).find(p => p.payer_type === 'fund');
+    if (fundPayer) {
+      setPayFromFund(true);
+      setFundAmount(minorToDecimal(fundPayer.amount_minor, expense.currency));
+    }
+    if (memberPayers.length > 1) {
+      setMultiPayerMode(true);
+      const map: Record<number, string> = {};
+      for (const p of memberPayers) {
+        if (p.member_id) {
+          map[p.member_id] = minorToDecimal(p.amount_minor, expense.currency);
+        }
+      }
+      setPayerAmounts(map);
+    } else if (memberPayers[0]?.member_id) {
+      setPaidBy(memberPayers[0].member_id);
+    }
+
+    const splits = expense.splits ?? [];
+    setParticipantIds(
+      splits.length > 0
+        ? splits.map(s => s.member_id)
+        : members.map(m => m.id),
+    );
+    const exMap: Record<number, string> = {};
+    const pctMap: Record<number, string> = {};
+    const shMap: Record<number, number> = {};
+    const adjMap: Record<number, string> = {};
+    for (const s of splits) {
+      exMap[s.member_id] = minorToDecimal(s.amount_minor, expense.currency);
+      if (s.percentage !== null) {
+        pctMap[s.member_id] = String(Number(s.percentage));
+      }
+      if (s.shares !== null) {
+        shMap[s.member_id] = s.shares;
+      }
+      if (s.adjustment_minor !== 0) {
+        adjMap[s.member_id] = minorToDecimal(
+          s.adjustment_minor,
+          expense.currency,
+        );
+      }
+    }
+    setExactValues(exMap);
+    setPercentValues(pctMap);
+    setShareValues(shMap);
+    setAdjustmentValues(adjMap);
+
+    if (expense.items && expense.items.length > 0) {
+      setItems(
+        expense.items.map(it => ({
+          id: String(it.id),
+          name: it.name,
+          quantity: String(it.quantity),
+          unitPrice: minorToDecimal(it.unit_price_minor, expense.currency),
+          discount:
+            it.discount_minor > 0
+              ? minorToDecimal(it.discount_minor, expense.currency)
+              : '',
+          memberIds: it.members.map(m => m.member_id),
+        })),
+      );
+    }
+
+    if (expense.cgst_minor > 0) {
+      setCgst(minorToDecimal(expense.cgst_minor, expense.currency));
+    }
+    if (expense.sgst_minor > 0) {
+      setSgst(minorToDecimal(expense.sgst_minor, expense.currency));
+    }
+    if (expense.service_charge_minor > 0) {
+      setServiceCharge(
+        minorToDecimal(expense.service_charge_minor, expense.currency),
+      );
+    }
+    if (expense.tip_minor > 0) {
+      setTip(minorToDecimal(expense.tip_minor, expense.currency));
+    }
+    if (expense.discount_minor > 0) {
+      setDiscount(minorToDecimal(expense.discount_minor, expense.currency));
+    }
+
+    if (
+      expense.merchant_name ||
+      expense.location_name ||
+      expense.tags?.length ||
+      expense.currency !== baseCurrency
+    ) {
+      setShowMoreDetails(true);
+    }
+
+    setInitialized(true);
+  }, [baseCurrency, duplicateFromId, expenseQuery.data, initialized, members]);
+
+  // Apply OCR scan if navigated from ReceiptGallery
   useEffect(() => {
-    if (!scanQuery.data || hydrated.current) {
-      return;
+    if (initialScanQuery.data && !ocrScan) {
+      setOcrScan(initialScanQuery.data);
+      if (initialScanQuery.data.parsed) {
+        applyParsedReceipt(initialScanQuery.data.parsed);
+      }
     }
-    const scan = scanQuery.data;
-    if (scan.status !== 'completed' || !scan.parsed) {
-      return;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialScanQuery.data]);
+
+  const applyParsedReceipt = (
+    parsed: ParsedReceipt,
+    chosenTotalMinor?: number,
+  ) => {
+    const targetMinor = chosenTotalMinor ?? parsed.grand_total_minor;
+    const targetCurr = parsed.currency || currency;
+    if (targetMinor && targetMinor > 0) {
+      setAmount(minorToDecimal(targetMinor, targetCurr));
     }
-    hydrated.current = true;
-    const parsed = scan.parsed;
-    setTitle(parsed.merchant_name ? `Bill · ${parsed.merchant_name}` : 'Scanned receipt');
-    const total = parsed.grand_total_minor ?? parsed.amount_paid_minor ?? parsed.subtotal_minor ?? 0;
-    if (total > 0) {
-      setAmount(fromMinor(total, parsed.currency ?? currency));
+    if (parsed.merchant_name && !merchantName) {
+      setMerchantName(parsed.merchant_name);
+      if (!title) {
+        setTitle(parsed.merchant_name);
+      }
     }
-    setExpenseCurrency(parsed.currency ?? currency);
-    setMerchant(parsed.merchant_name ?? '');
-    setInvoiceNumber(parsed.invoice_number ?? '');
     if (parsed.receipt_date) {
       setDate(parsed.receipt_date);
     }
     if (parsed.receipt_time) {
-      setTime(parsed.receipt_time.slice(0, 5));
+      setTime(parsed.receipt_time);
     }
-    if (parsed.category_id) {
-      setCategoryId(parsed.category_id);
+    if (parsed.invoice_number) {
+      setInvoiceNumber(parsed.invoice_number);
     }
-    if (parsed.payment_method && PAYMENT_METHODS.some(method => method.value === parsed.payment_method)) {
+    if (parsed.payment_method) {
       setPaymentMethod(parsed.payment_method);
     }
-    setReceiptIds(prev => (scan.receipt_id && !prev.includes(scan.receipt_id) ? [...prev, scan.receipt_id] : prev));
-    if (scan.receipt_id) {
-      setReceiptMeta(prev => [...prev, {id: scan.receipt_id, name: 'Scanned bill'}]);
+    if (parsed.line_items.length > 0 && items.length === 0) {
+      setItems(
+        parsed.line_items.map((li, idx) => ({
+          id: `ocr-${idx}`,
+          name: li.name,
+          quantity: li.quantity || '1',
+          unitPrice: minorToDecimal(li.unit_price_minor, targetCurr),
+          discount: '',
+          memberIds:
+            participantIds.length > 0
+              ? participantIds
+              : members.map(m => m.id),
+        })),
+      );
     }
-    showToast('Receipt details filled in');
-  }, [scanQuery.data, currency, showToast]);
+  };
 
-  useEffect(() => {
-    if (hydrated.current) {
+  const runOcrScan = async (file: LocalFile) => {
+    if (!tripId) {
       return;
     }
-    if (selectedIds.length === 0 && members.length > 0) {
-      setSelectedIds(members.map(member => member.id));
-    }
-  }, [members, selectedIds.length]);
-
-  const totalMinor = useMemo(() => {
+    setOcrLoading(true);
     try {
-      return toMinor(amount || '0', expenseCurrency);
-    } catch {
-      return 0;
-    }
-  }, [amount, expenseCurrency]);
-
-  const rate = numberOrZero(exchangeRate) || 0;
-  const foreign = expenseCurrency !== currency;
-  const baseTotal = foreign ? convertToBase(totalMinor, expenseCurrency, currency, rate) : totalMinor;
-
-  const itemExpected = useMemo(() => {
-    const itemsTotal = items.reduce(
-      (sum, item) => sum + Math.round(Number(item.quantity || '1') * item.unit_price_minor) - item.discount_minor,
-      0,
-    );
-    const chargesTotal = charges.reduce((sum, charge) => sum + charge.amount_minor, 0);
-    return {
-      itemsTotal,
-      chargesTotal,
-      total: itemsTotal + chargesTotal - (toMinor(discount || '0', currency) || 0) + (toMinor(roundOff || '0', currency) || 0),
-    };
-  }, [items, charges, discount, roundOff, currency]);
-
-  const effectiveTotal = splitMethod === 'itemized' ? Math.max(0, itemExpected.total) : baseTotal;
-
-  useEffect(() => {
-    if (splitMethod === 'itemized') {
-      setAmount(fromMinor(Math.max(0, itemExpected.total), currency));
-      if (expenseCurrency !== currency) {
-        setExpenseCurrency(currency);
-        setExchangeRate('');
-      }
-    }
-  }, [splitMethod, itemExpected.total, currency, expenseCurrency]);
-
-  const participantRows = useMemo(() => {
-    const rows = selectedIds.map(memberId => {
-      const base: {member_id: number; amount_minor?: number; percentage?: number; shares?: number; adjustment_minor?: number} = {member_id: memberId};
-      if (splitMethod === 'exact') {
-        base.amount_minor = toMinor(exactValues[memberId] || '0', currency) || 0;
-      } else if (splitMethod === 'percentage') {
-        base.percentage = numberOrZero(percentValues[memberId] || '0');
-      } else if (splitMethod === 'shares') {
-        base.shares = Math.trunc(numberOrZero(shareValues[memberId] || '0'));
-      } else if (splitMethod === 'adjustment') {
-        base.adjustment_minor = toMinor(adjustValues[memberId] || '0', currency) || 0;
-      }
-      return base;
-    });
-    return rows;
-  }, [selectedIds, splitMethod, exactValues, percentValues, shareValues, adjustValues, currency]);
-
-  const preview = useMemo(() => {
-    try {
-      if (effectiveTotal <= 0) {
-        return {splits: [] as SplitResult[], error: null as string | null, expected: effectiveTotal};
-      }
-      if (splitMethod === 'itemized') {
-        const result = computeItemizedSplits(
-          {
-            items,
-            charges,
-            discount_minor: toMinor(discount || '0', currency) || 0,
-            round_off_minor: toMinor(roundOff || '0', currency) || 0,
-          },
-          participantRows,
+      let scan = await api.ocr.scan(tripId, { file });
+      if (scan.receipt_id) {
+        setUploadedReceiptIds(prev =>
+          prev.includes(scan.receipt_id!) ? prev : [...prev, scan.receipt_id!],
         );
-        return {splits: result.splits, error: null, expected: result.expectedTotal};
       }
-      return {
-        splits: computeSplits(splitMethod, effectiveTotal, participantRows),
-        error: null,
-        expected: effectiveTotal,
-      };
-    } catch (err) {
-      return {
-        splits: [] as SplitResult[],
-        error: err instanceof Error ? err.message : 'Cannot compute split',
-        expected: effectiveTotal,
-      };
-    }
-  }, [splitMethod, effectiveTotal, participantRows, items, charges, discount, roundOff, currency]);
-
-  const selectedMembers = members.filter(member => selectedIds.includes(member.id));
-  const payerLabel =
-    payerMode === 'fund'
-      ? 'Trip fund'
-      : members.find(member => member.id === payerId)?.display_name ?? 'Select payer';
-
-  const toggleParticipant = (memberId: number) => {
-    setSelectedIds(prev => (prev.includes(memberId) ? prev.filter(id => id !== memberId) : [...prev, memberId]));
-  };
-
-  const evenlyPercentages = () => {
-    if (selectedIds.length === 0) {
-      return;
-    }
-    const base = Math.floor(1000000 / selectedIds.length);
-    let remainder = 1000000 - base * selectedIds.length;
-    setPercentValues(
-      Object.fromEntries(
-        selectedIds.map(id => {
-          const extra = remainder > 0 ? 1 : 0;
-          remainder -= extra;
-          return [id, ((base + extra) / 10000).toFixed(2)];
-        }),
-      ),
-    );
-  };
-
-  const evenlyShares = () => {
-    setShareValues(Object.fromEntries(selectedIds.map(id => [id, '1'])));
-  };
-
-  const pickReceipt = async () => {
-    const result = await launchImageLibrary({mediaType: 'photo', quality: 0.8, selectionLimit: 1});
-    const asset = result.assets?.[0];
-    if (!asset?.uri) {
-      return;
-    }
-    setUploading(true);
-    try {
-      const file: UploadFile = {
-        uri: asset.uri,
-        name: asset.fileName ?? `receipt-${Date.now()}.jpg`,
-        type: asset.type ?? 'image/jpeg',
-      };
-      const receipt = await ReceiptApi.upload(trip?.id as number, file);
-      setReceiptIds(prev => [...prev, receipt.id]);
-      setReceiptMeta(prev => [...prev, {id: receipt.id, name: receipt.original_name}]);
-      showToast('Receipt attached');
-    } catch (err) {
-      showToast(errorMessage(err), 'error');
+      // Poll briefly if background queued
+      for (let i = 0; i < 6; i++) {
+        if (scan.status === 'completed' || scan.status === 'failed') {
+          break;
+        }
+        await new Promise<void>(resolve => setTimeout(() => resolve(), 1500));
+        scan = await api.ocr.get(tripId, scan.id);
+      }
+      setOcrScan(scan);
+      if (scan.status === 'completed' && scan.parsed) {
+        applyParsedReceipt(scan.parsed);
+        toast.show('Receipt scanned — review extracted fields', 'success');
+      } else if (scan.status === 'failed') {
+        toast.show(
+          scan.error_message ?? 'OCR could not read receipt',
+          'info',
+        );
+      }
+    } catch (error) {
+      toast.show(errorMessage(error), 'error');
     } finally {
-      setUploading(false);
+      setOcrLoading(false);
     }
   };
 
-  const removeReceipt = async (id: number) => {
-    setReceiptIds(prev => prev.filter(value => value !== id));
-    setReceiptMeta(prev => prev.filter(meta => meta.id !== id));
+  const retryOcrScan = async () => {
+    if (!tripId || !ocrScan) {
+      return;
+    }
+    setOcrLoading(true);
     try {
-      await ReceiptApi.destroy(trip?.id as number, id);
-    } catch {
-      // Receipt may already be attached; leave the local UI unchanged.
+      let scan = await api.ocr.retry(tripId, ocrScan.id);
+      for (let i = 0; i < 6; i++) {
+        if (scan.status === 'completed' || scan.status === 'failed') {
+          break;
+        }
+        await new Promise<void>(resolve => setTimeout(() => resolve(), 1500));
+        scan = await api.ocr.get(tripId, scan.id);
+      }
+      setOcrScan(scan);
+      if (scan.parsed) {
+        applyParsedReceipt(scan.parsed);
+      }
+    } catch (error) {
+      toast.show(errorMessage(error), 'error');
+    } finally {
+      setOcrLoading(false);
     }
   };
 
-  const openNewItem = () => {
-    setEditingItemId(null);
-    setItemDraft({
-      name: '',
-      quantity: '1',
-      price: '',
-      discount: '',
-      memberIds: selectedIds,
-    });
-    setItemModalOpen(true);
-  };
+  const amountMinor = parseAmountToMinor(amount, currency);
 
-  const editItem = (item: DraftItem) => {
-    setEditingItemId(item.id);
-    setItemDraft({
-      name: item.name,
-      quantity: item.quantity,
-      price: fromMinor(item.unit_price_minor, currency),
-      discount: item.discount_minor ? fromMinor(item.discount_minor, currency) : '',
-      memberIds: item.member_ids,
-    });
-    setItemModalOpen(true);
-  };
+  const participantPayloads: ParticipantPayload[] = useMemo(() => {
+    return participantIds.map(memberId => ({
+      member_id: memberId,
+      amount_minor:
+        splitMethod === 'exact'
+          ? parseAmountToMinor(exactValues[memberId] ?? '0', currency) ?? 0
+          : undefined,
+      percentage:
+        splitMethod === 'percentage'
+          ? Number(percentValues[memberId] ?? 0) || 0
+          : undefined,
+      shares:
+        splitMethod === 'shares' ? shareValues[memberId] ?? 1 : undefined,
+      adjustment_minor:
+        splitMethod === 'adjustment'
+          ? parseAmountToMinor(adjustmentValues[memberId] ?? '0', currency) ?? 0
+          : undefined,
+    }));
+  }, [
+    adjustmentValues,
+    currency,
+    exactValues,
+    participantIds,
+    percentValues,
+    shareValues,
+    splitMethod,
+  ]);
 
-  const saveItem = () => {
-    if (!itemDraft.name.trim() || itemDraft.memberIds.length === 0) {
-      showToast('Add an item name and assign members', 'error');
-      return;
-    }
-    const row: DraftItem = {
-      id: editingItemId ?? uid(),
-      name: itemDraft.name.trim(),
-      quantity: itemDraft.quantity || '1',
-      unit_price_minor: toMinor(itemDraft.price || '0', currency) || 0,
-      discount_minor: toMinor(itemDraft.discount || '0', currency) || 0,
-      member_ids: itemDraft.memberIds,
-      split_method: itemDraft.memberIds.length === 1 ? 'individual' : 'equal',
-      amounts: {},
-      percentages: {},
-      shares: {},
-    };
-    setItems(prev => (editingItemId ? prev.map(item => (item.id === editingItemId ? row : item)) : [...prev, row]));
-    setItemModalOpen(false);
-  };
+  const itemPayloads = useMemo(
+    () => buildItemPayloads(items, currency),
+    [currency, items],
+  );
+  const additionalCharges = useMemo(
+    () =>
+      buildAdditionalCharges(
+        { cgst, sgst, serviceCharge, tip, chargeDistribution },
+        currency,
+      ),
+    [cgst, chargeDistribution, currency, serviceCharge, sgst, tip],
+  );
+  const discountMinor = parseAmountToMinor(discount || '0', currency) ?? 0;
 
-  const saveCharge = () => {
-    const amountMinor = toMinor(chargeDraft.amount || '0', currency) || 0;
-    if (amountMinor <= 0) {
-      showToast('Enter a charge amount', 'error');
-      return;
-    }
-    setCharges(prev => [
-      ...prev,
-      {
-        id: uid(),
-        type: chargeDraft.type,
-        label: chargeDraft.label || chargeDraft.type.replaceAll('_', ' '),
-        amount_minor: amountMinor,
-        distribution: chargeDraft.distribution,
-      },
-    ]);
-    setChargeModalOpen(false);
-    setChargeDraft({type: 'service_charge', label: 'Service charge', amount: '', distribution: 'proportional'});
-  };
+  const splitComputation = useMemo(
+    () =>
+      computeClientSplit(splitMethod, amountMinor ?? 0, participantPayloads, {
+        items: itemPayloads,
+        additionalCharges,
+        discountMinor,
+      }),
+    [
+      additionalCharges,
+      amountMinor,
+      discountMinor,
+      itemPayloads,
+      participantPayloads,
+      splitMethod,
+    ],
+  );
 
-  const validate = (allowDuplicate = false): {ok: boolean; payload?: Record<string, unknown>} => {
-    if (!title.trim()) {
-      setError('Give this expense a title.');
-      return {ok: false};
+  const categoryOptions: SelectOption<number>[] = [
+    { value: 0, label: 'Uncategorised' },
+    ...(categoriesQuery.data ?? [])
+      .filter(c => !c.is_archived)
+      .map(category => ({
+        value: category.id,
+        label: category.name,
+        color: category.color,
+      })),
+  ];
+
+  const buildPayload = (allowDuplicate = false): ExpensePayload | null => {
+    const nextErrors: Record<string, string> = {};
+    if (title.trim().length < 2) {
+      nextErrors.title = 'Give the expense a title';
     }
-    if (!amount || totalMinor <= 0) {
-      setError('Enter an amount greater than zero.');
-      return {ok: false};
+    if (amountMinor === null || amountMinor <= 0) {
+      nextErrors.amount = 'Enter an amount greater than zero';
     }
-    if (foreign && rate <= 0) {
-      setError(`Enter the exchange rate for 1 ${expenseCurrency} in ${currency}.`);
-      return {ok: false};
+
+    const payers: PayerPayload[] = [];
+    const fundMinor = payFromFund
+      ? parseAmountToMinor(fundAmount, currency) ?? 0
+      : 0;
+    if (payFromFund && fundMinor > 0) {
+      payers.push({ payer_type: 'fund', amount_minor: fundMinor });
     }
-    if (selectedIds.length === 0) {
-      setError('Select at least one participant.');
-      return {ok: false};
-    }
-    if (splitMethod === 'individual' && selectedIds.length !== 1) {
-      setError('Individual split needs exactly one participant.');
-      return {ok: false};
-    }
-    if (preview.error) {
-      setError(preview.error);
-      return {ok: false};
-    }
-    if (effectiveTotal <= 0) {
-      setError('The expense total must be greater than zero.');
-      return {ok: false};
-    }
-    if (foreign && payerMode === 'multiple') {
-      setError('Split payers are only supported in the trip currency.');
-      return {ok: false};
-    }
-    if (payerMode === 'single' && !payerId) {
-      setError('Choose who paid.');
-      return {ok: false};
-    }
-    if (payerMode === 'fund' && !fundQuery.data?.fund) {
-      setError('Create a trip fund before paying from it.');
-      return {ok: false};
-    }
-    if (payerMode === 'multiple') {
-      const sum = multiPayers.reduce((total, payer) => total + (toMinor(payer.amount || '0', currency) || 0), 0);
-      if (sum !== effectiveTotal || multiPayers.some(payer => !payer.memberId)) {
-        setError('Multiple payer amounts must add up exactly to the expense total.');
-        return {ok: false};
+
+    if (multiPayerMode) {
+      for (const m of members) {
+        const val = parseAmountToMinor(payerAmounts[m.id] ?? '', currency);
+        if (val && val > 0) {
+          payers.push({
+            payer_type: 'member',
+            member_id: m.id,
+            amount_minor: val,
+          });
+        }
+      }
+    } else if (paidBy) {
+      const remainder = Math.max(0, (amountMinor ?? 0) - fundMinor);
+      if (remainder > 0) {
+        payers.push({
+          payer_type: 'member',
+          member_id: paidBy,
+          amount_minor: remainder,
+        });
       }
     }
 
-    let payers: Array<Record<string, unknown>>;
-    if (payerMode === 'fund') {
-      payers = [{payer_type: 'fund', amount_minor: effectiveTotal}];
-    } else if (payerMode === 'multiple') {
-      payers = multiPayers.map(payer => ({
-        member_id: payer.memberId,
-        amount_minor: toMinor(payer.amount || '0', currency),
-      }));
-    } else {
-      payers = [{member_id: payerId, amount_minor: effectiveTotal}];
+    const payerSum = payers.reduce((s, p) => s + p.amount_minor, 0);
+    if (payers.length === 0 || (amountMinor !== null && payerSum !== amountMinor)) {
+      nextErrors.payers = 'Payer contributions must equal the expense total';
     }
 
-    let itemPayload: Array<Record<string, unknown>> | undefined;
-    let chargePayload: Array<Record<string, unknown>> | undefined;
-    if (splitMethod === 'itemized') {
-      try {
-        const result = computeItemizedSplits(
-          {
-            items,
-            charges,
-            discount_minor: toMinor(discount || '0', currency) || 0,
-            round_off_minor: toMinor(roundOff || '0', currency) || 0,
-          },
-          participantRows,
-        );
-        itemPayload = result.itemPayload;
-        chargePayload = result.chargePayload;
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'Check the itemised receipt.');
-        return {ok: false};
-      }
+    if (!splitComputation.valid) {
+      nextErrors.participants =
+        splitComputation.error ?? 'Check participant split allocation';
     }
 
-    const payload: Record<string, unknown> = {
+    setErrors(nextErrors);
+    if (Object.keys(nextErrors).length > 0 || amountMinor === null) {
+      return null;
+    }
+
+    const tags = tagsText
+      .split(',')
+      .map(t => t.trim())
+      .filter(Boolean);
+
+    return {
       title: title.trim(),
-      description: description.trim() || null,
-      category_id: categoryId ?? null,
-      merchant_name: merchant.trim() || null,
-      amount_minor: splitMethod === 'itemized' ? effectiveTotal : totalMinor,
-      currency: splitMethod === 'itemized' ? currency : expenseCurrency,
+      amount_minor: amountMinor,
+      currency,
+      exchange_rate: currency !== baseCurrency ? exchangeRate : undefined,
       transaction_date: date,
-      transaction_time: time || null,
+      transaction_time: time.trim() || null,
+      merchant_name: merchantName.trim() || null,
+      location_name: locationName.trim() || null,
+      latitude,
+      longitude,
       payment_method: paymentMethod,
       split_method: splitMethod,
-      participants: splitMethod === 'itemized' ? participantRows.map(row => ({member_id: row.member_id})) : participantRows,
-      payers,
+      category_id: categoryId > 0 ? categoryId : null,
       notes: notes.trim() || null,
-      invoice_number: invoiceNumber.trim() || null,
-      receipt_ids: receiptIds,
-      status: savingDraft ? 'draft' : 'recorded',
-      client_uuid: clientUuid.current,
+      tags: tags.length > 0 ? tags : undefined,
+      status: saveAsDraft ? 'draft' : 'recorded',
+      invoice_number: invoiceNumber,
+      participants: participantPayloads,
+      payers,
+      items: splitMethod === 'itemized' ? itemPayloads : undefined,
+      additional_charges:
+        splitMethod === 'itemized' ? additionalCharges : undefined,
+      discount_minor:
+        splitMethod === 'itemized' && discountMinor > 0
+          ? discountMinor
+          : undefined,
+      receipt_ids: uploadedReceiptIds.length > 0 ? uploadedReceiptIds : undefined,
       allow_duplicate: allowDuplicate,
-      version: version.current,
+      client_uuid: expenseId ? expenseQuery.data?.uuid : undefined,
+      version: expenseId ? expenseQuery.data?.version : undefined,
     };
-    if (splitMethod === 'itemized') {
-      payload.amount_minor = effectiveTotal;
-      payload.currency = currency;
-      payload.items = itemPayload;
-      payload.additional_charges = chargePayload;
-      payload.discount_minor = toMinor(discount || '0', currency) || 0;
-      payload.round_off_minor = toMinor(roundOff || '0', currency) || 0;
-    }
-    if (foreign && splitMethod !== 'itemized') {
-      payload.exchange_rate = rate;
-    }
-    if (isPersonal && !expenseId) {
-      payload.is_personal = true;
-    }
-    return {ok: true, payload};
   };
 
-  const [savingDraft, setSavingDraft] = useState(false);
+  const mutation = useMutation({
+    mutationFn: async (allowDuplicate: boolean) => {
+      if (!tripId) {
+        throw new Error('No trip selected');
+      }
+      const payload = buildPayload(allowDuplicate);
+      if (!payload) {
+        throw new Error('Please fix the highlighted fields.');
+      }
 
-  const submit = async (allowDuplicate = false, draft = false) => {
-    setSavingDraft(draft);
-    setError(null);
-    const result = validate(allowDuplicate);
-    if (!result.ok || !result.payload) {
-      return;
-    }
-    if (!online && !expenseId) {
-      try {
-        await enqueueExpense(trip?.id as number, result.payload as any);
-        showToast('Saved offline. It will sync when you reconnect.');
-        navigation.goBack();
-      } catch (err) {
-        setError(errorMessage(err));
+      if (!isOnline && !expenseId) {
+        await enqueueExpense(tripId, payload, localFiles);
+        return { queued: true as const };
       }
-      return;
-    }
-    setSaving(true);
-    try {
-      if (expenseId) {
-        await ExpenseApi.update(trip?.id as number, expenseId, result.payload as any);
-        showToast('Expense updated');
-      } else {
-        await ExpenseApi.create(trip?.id as number, result.payload as any);
-        showToast(draft ? 'Draft saved' : 'Expense added');
+
+      if (!isOnline && expenseId) {
+        throw new Error('Editing expenses needs a connection.');
       }
-      queryClient.invalidateQueries();
+
+      // Upload any local files that were not already uploaded via OCR
+      const extraReceiptIds: number[] = [...uploadedReceiptIds];
+      if (!ocrScan && localFiles.length > 0) {
+        for (const file of localFiles) {
+          const uploaded = await api.receipts.upload(tripId, file);
+          extraReceiptIds.push(uploaded.id);
+        }
+      }
+      payload.receipt_ids =
+        extraReceiptIds.length > 0 ? extraReceiptIds : undefined;
+
+      const result = expenseId
+        ? await api.expenses.update(tripId, expenseId, payload)
+        : await api.expenses.create(tripId, payload);
+      return { queued: false as const, result };
+    },
+    onSuccess: outcome => {
+      if (tripId) {
+        queryClient.invalidateQueries({ queryKey: ['expenses', tripId] });
+        queryClient.invalidateQueries({ queryKey: queryKeys.dashboard(tripId) });
+        queryClient.invalidateQueries({ queryKey: queryKeys.balances(tripId) });
+        queryClient.invalidateQueries({ queryKey: queryKeys.budgets(tripId) });
+        queryClient.invalidateQueries({ queryKey: queryKeys.fund(tripId) });
+        queryClient.invalidateQueries({ queryKey: ['activity', tripId] });
+        if (expenseId) {
+          queryClient.invalidateQueries({
+            queryKey: queryKeys.expense(tripId, expenseId),
+          });
+        }
+      }
+      toast.show(
+        outcome.queued
+          ? 'Saved offline. It will sync automatically.'
+          : expenseId
+            ? 'Expense updated'
+            : saveAsDraft
+              ? 'Draft saved'
+              : 'Expense recorded',
+        'success',
+      );
       navigation.goBack();
-    } catch (err) {
-      if (isDuplicateError(err) && !allowDuplicate) {
+    },
+    onError: error => {
+      if (isApiError(error) && error.duplicates && error.duplicates.length > 0) {
+        const first = error.duplicates[0];
         Alert.alert(
-          'Possible duplicate',
-          'A similar expense exists on this date. Add it anyway?',
+          'Possible duplicate expense',
+          `Matches "${first.title ?? 'existing expense'}" (${formatMinor(
+            first.amount_minor ?? 0,
+            currency,
+          )} on ${first.transaction_date ?? date}). Record anyway?`,
           [
-            {text: 'Cancel', style: 'cancel'},
-            {text: 'Add anyway', onPress: () => submit(true, draft)},
+            { text: 'Cancel', style: 'cancel' },
+            {
+              text: 'Record anyway',
+              onPress: () => mutation.mutate(true),
+            },
           ],
         );
         return;
       }
-      if (!expenseId && isNetworkError(err)) {
-        try {
-          await enqueueExpense(trip?.id as number, result.payload as any);
-          showToast('Network lost. Saved offline and queued.');
-          navigation.goBack();
-          return;
-        } catch {
-          // Fall through to show the original error.
+      toast.show(errorMessage(error), 'error');
+    },
+  });
+
+  const handleChangeSplitMethod = (next: SplitMethod) => {
+    setSplitMethod(next);
+    if (next === 'exact' && amountMinor && participantIds.length > 0) {
+      setExactValues(prev =>
+        Object.keys(prev).length > 0
+          ? prev
+          : prefillSplitFields(amountMinor, participantIds, currency),
+      );
+    }
+    if (next === 'percentage' && participantIds.length > 0) {
+      setPercentValues(prev => {
+        if (Object.keys(prev).length > 0) {
+          return prev;
         }
-      }
-      setError(errorMessage(err));
-    } finally {
-      setSaving(false);
+        const each = (100 / participantIds.length).toFixed(2);
+        const out: Record<number, string> = {};
+        participantIds.forEach(id => {
+          out[id] = each;
+        });
+        return out;
+      });
     }
   };
 
-  const loadingSource = (sourceQuery.isLoading && (expenseId || duplicateId)) || scanQuery.isLoading;
+  if (!tripId) {
+    return (
+      <Screen>
+        <View style={{ alignItems: 'center', flex: 1, justifyContent: 'center' }}>
+          <AppText variant="subheading">No trip selected</AppText>
+          <Button
+            label="Close"
+            onPress={() => navigation.goBack()}
+            variant="outline"
+            style={{ marginTop: theme.spacing.md }}
+          />
+        </View>
+      </Screen>
+    );
+  }
+
+  const loading = membersQuery.isPending || categoriesQuery.isPending;
 
   return (
-    <SafeAreaView style={{flex: 1, backgroundColor: colors.bg}} edges={['top', 'bottom']}>
-      <KeyboardAvoidingView style={{flex: 1}} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <View style={styles.header}>
-          <IconButton onPress={() => navigation.goBack()}>
-            <ArrowLeft size={20} color={colors.text} />
-          </IconButton>
-          <View style={{flex: 1, marginLeft: 8}}>
-            <Txt variant="h2">{expenseId ? 'Edit expense' : 'New expense'}</Txt>
-            <Txt variant="caption" color={colors.muted}>
-              {trip?.name} · {formatDate(date)}
-            </Txt>
-          </View>
-          <Pressable onPress={() => submit(false, true)} hitSlop={8}>
-            <Txt variant="small" color={colors.primary} style={{fontFamily: fonts.medium}}>Save draft</Txt>
-          </Pressable>
+    <Screen scroll>
+      <View
+        style={{
+          alignItems: 'center',
+          flexDirection: 'row',
+          gap: theme.spacing.md,
+          marginBottom: theme.spacing.lg,
+        }}
+      >
+        <IconButton
+          accessibilityLabel="Close"
+          icon={ChevronLeft}
+          onPress={() => navigation.goBack()}
+          variant="surface"
+        />
+        <View style={{ flex: 1 }}>
+          <AppText variant="title">
+            {expenseId
+              ? 'Edit expense'
+              : duplicateFromId
+                ? 'Duplicate expense'
+                : 'New expense'}
+          </AppText>
+          <AppText variant="small" color={theme.colors.textMuted}>
+            {trip?.name ?? 'Trip'} · {baseCurrency}
+          </AppText>
         </View>
+        {!isOnline ? <Badge label="Offline" tone="warning" /> : null}
+        <IconButton
+          accessibilityLabel="Calculator"
+          icon={Calculator}
+          onPress={() => setCalcOpen(true)}
+          variant="soft"
+        />
+      </View>
 
-        <ScrollView contentContainerStyle={{padding: 16, paddingBottom: 130}} keyboardShouldPersistTaps="handled">
-          {loadingSource ? (
-            <Txt variant="small" color={colors.muted} style={{marginBottom: 12}}>Loading…</Txt>
-          ) : null}
-          {error ? (
-            <View style={[styles.error, {backgroundColor: colors.dangerSoft}]}>
-              <Txt variant="small" color={colors.danger}>{error}</Txt>
-            </View>
-          ) : null}
-
-          <View style={styles.receiptRow}>
-            <Button title="Scan bill" variant="soft" icon={ScanLine} onPress={() => navigation.navigate('ReceiptScanner', {expenseId})} style={{flex: 1, marginRight: 8}} />
-            <Button title="Attach photo" variant="soft" icon={ImagePlus} onPress={pickReceipt} loading={uploading} style={{flex: 1}} />
-          </View>
-
-          {receiptMeta.length ? (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{gap: 8, marginTop: 10}}>
-              {receiptMeta.map(receipt => (
-                <View key={receipt.id} style={[styles.receiptChip, {backgroundColor: colors.surfaceAlt, borderColor: colors.border}]}>
-                  <ReceiptText size={14} color={colors.primary} />
-                  <Text style={{color: colors.textSoft, fontSize: 11, marginHorizontal: 5, maxWidth: 120}} numberOfLines={1}>
-                    {receipt.name}
-                  </Text>
-                  <Pressable onPress={() => removeReceipt(receipt.id)} hitSlop={6}>
-                    <X size={13} color={colors.muted} />
-                  </Pressable>
-                </View>
-              ))}
-            </ScrollView>
-          ) : null}
-
-          <Card style={{marginTop: 14}}>
-            <Input label="Title" placeholder="Dinner at Thalassa" value={title} onChangeText={setTitle} />
-            <View style={{flexDirection: 'row', gap: 10, marginTop: 14}}>
-              <View style={{flex: 1.4}}>
-                <AmountField label="Amount" value={amount} onChange={value => setAmount(value)} currency={expenseCurrency} />
-              </View>
-              <View style={{flex: 1}}>
-                <FormField label="Currency">
-                  <SelectField
-                    options={CURRENCIES.map(code => ({value: code, label: code}))}
-                    value={expenseCurrency}
-                    onChange={code => {
-                      setExpenseCurrency(code);
-                      if (code === currency) {
-                        setExchangeRate('');
-                      }
-                    }}
-                  />
-                </FormField>
-              </View>
-            </View>
-            {foreign ? (
-              <View style={{marginTop: 10}}>
-                <Input
-                  label={`Exchange rate · 1 ${expenseCurrency} in ${currency}`}
-                  placeholder="83.50"
-                  keyboardType="decimal-pad"
-                  value={exchangeRate}
-                  onChangeText={setExchangeRate}
-                />
-                <Txt variant="caption" color={colors.muted} style={{marginTop: 4}}>
-                  {baseTotal > 0 ? `≈ ${formatMoney(baseTotal, currency)} charged to the ledger` : 'Enter a rate to convert'}
-                </Txt>
-              </View>
-            ) : null}
-            <Txt variant="caption" color={colors.muted} style={{marginTop: 8}}>
-              Category
-            </Txt>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{gap: 8, paddingVertical: 8}}>
-              {(categoriesQuery.data ?? []).map(category => {
-                const selected = categoryId === category.id;
-                return (
-                  <Pressable
-                    key={category.id}
-                    onPress={() => setCategoryId(selected ? undefined : category.id)}
-                    style={[
-                      styles.categoryChip,
-                      {
-                        backgroundColor: selected ? `${category.color}20` : colors.surfaceAlt,
-                        borderColor: selected ? category.color : colors.border,
-                      },
-                    ]}>
-                    <View style={[styles.categoryDot, {backgroundColor: category.color}]} />
-                    <Text style={{fontSize: 12, color: selected ? category.color : colors.textSoft, fontFamily: selected ? fonts.medium : fonts.regular}}>
-                      {category.name}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          </Card>
-
-          <Card style={{marginTop: 12}}>
-            <View style={{flexDirection: 'row', gap: 10}}>
-              <View style={{flex: 1}}>
-                <DateField label="Date" value={date} onChange={setDate} />
-              </View>
-              <View style={{flex: 1}}>
-                <FormField label="Time (optional)">
-                  <Input placeholder="21:30" value={time} onChangeText={setTime} />
-                </FormField>
-              </View>
-            </View>
-            <FormField label="Payment method">
-              <SelectField
-                options={PAYMENT_METHODS.map(method => ({value: method.value, label: method.label}))}
-                value={paymentMethod}
-                onChange={setPaymentMethod}
-              />
-            </FormField>
-            <FormField label="Merchant / place (optional)">
-              <Input placeholder="Thalassa" value={merchant} onChangeText={setMerchant} />
-            </FormField>
-          </Card>
-
-          <Card style={{marginTop: 12}}>
-            <View style={styles.sectionHeader}>
-              <Txt variant="h3">Paid by</Txt>
-              <View style={{flexDirection: 'row', alignItems: 'center', gap: 8}}>
-                <SegmentedControl
-                  options={[
-                    {value: 'single', label: 'One'},
-                    {value: 'multiple', label: 'Split'},
-                    {value: 'fund', label: 'Fund'},
-                  ]}
-                  value={payerMode}
-                  onChange={value => setPayerMode(value as PayerMode)}
-                />
-              </View>
-            </View>
-            {payerMode === 'single' ? (
-              <Pressable onPress={() => setPayerSheetOpen(true)} style={[styles.selectRow, {borderColor: colors.border}]}>
-                <Avatar name={payerLabel} size={32} />
-                <View style={{flex: 1, marginLeft: 10}}>
-                  <Txt variant="body" style={{fontFamily: fonts.medium}}>{payerLabel}</Txt>
-                  <Txt variant="caption" color={colors.muted}>Tap to change who paid</Txt>
-                </View>
-                <ChevronDown size={16} color={colors.muted} />
-              </Pressable>
-            ) : payerMode === 'fund' ? (
-              <View style={[styles.selectRow, {borderColor: colors.border}]}>
-                <View style={[styles.fundIcon, {backgroundColor: colors.primarySoft}]}>
-                  <ReceiptText size={16} color={colors.primary} />
-                </View>
-                <View style={{flex: 1, marginLeft: 10}}>
-                  <Txt variant="body" style={{fontFamily: fonts.medium}}>Trip fund</Txt>
-                  <Txt variant="caption" color={colors.muted}>
-                    {fundQuery.data?.fund
-                      ? `${formatMoney(fundQuery.data.available_minor, currency)} available`
-                      : 'No fund yet — create one from the dashboard'}
-                  </Txt>
-                </View>
-              </View>
-            ) : (
-              <View style={{marginTop: 8}}>
-                {multiPayers.map((payer, index) => (
-                  <View key={index} style={{flexDirection: 'row', gap: 8, alignItems: 'center', marginBottom: 10}}>
-                    <View style={{flex: 1.2}}>
-                      <SelectField
-                        options={members.map(member => ({value: String(member.id), label: member.display_name}))}
-                        value={payer.memberId ? String(payer.memberId) : ''}
-                        onChange={value =>
-                          setMultiPayers(prev =>
-                            prev.map((row, rowIndex) => (rowIndex === index ? {...row, memberId: Number(value)} : row)),
-                          )
-                        }
-                        placeholder="Member"
-                      />
-                    </View>
-                    <View style={{flex: 1}}>
-                      <Input
-                        placeholder="0.00"
-                        keyboardType="decimal-pad"
-                        value={payer.amount}
-                        onChangeText={value =>
-                          setMultiPayers(prev =>
-                            prev.map((row, rowIndex) => (rowIndex === index ? {...row, amount: value} : row)),
-                          )
-                        }
-                      />
-                    </View>
-                    {multiPayers.length > 1 ? (
-                      <Pressable onPress={() => setMultiPayers(prev => prev.filter((_, rowIndex) => rowIndex !== index))}>
-                        <X size={16} color={colors.muted} />
-                      </Pressable>
-                    ) : null}
-                  </View>
-                ))}
-                <View style={{flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center'}}>
-                  <Pressable onPress={() => setMultiPayers(prev => [...prev, {memberId: undefined, amount: ''}])}>
-                    <Text style={{color: colors.primary, fontSize: 12, fontFamily: fonts.medium}}>+ Add payer</Text>
-                  </Pressable>
-                  <Txt variant="caption" color={colors.muted}>
-                    {formatMoney(multiPayers.reduce((sum, payer) => sum + (toMinor(payer.amount || '0', currency) || 0), 0), currency)} of {formatMoney(effectiveTotal, currency)}
-                  </Txt>
-                </View>
-              </View>
-            )}
-          </Card>
-
-          <Card style={{marginTop: 12}}>
-            <Txt variant="h3">Split</Txt>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{gap: 8, paddingVertical: 10}}>
-              {SPLIT_METHODS.map(method => (
+      {loading ? (
+        <View style={{ gap: theme.spacing.md }}>
+          <Skeleton height={140} radius={theme.radii.lg} />
+          <Skeleton height={100} radius={theme.radii.lg} />
+        </View>
+      ) : (
+        <>
+          {(templatesQuery.data?.length ?? 0) > 0 && !expenseId ? (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={{
+                gap: theme.spacing.xs,
+                marginBottom: theme.spacing.md,
+              }}
+            >
+              {templatesQuery.data!.map(tpl => (
                 <Chip
-                  key={method.value}
-                  label={method.label}
-                  selected={splitMethod === method.value}
-                  onPress={() => setSplitMethod(method.value as SplitMethod)}
+                  key={tpl.id}
+                  label={`Template: ${tpl.name}`}
+                  onPress={() => {
+                    const p = tpl.payload;
+                    setTitle(p.title);
+                    setAmount(minorToDecimal(p.amount_minor, p.currency || baseCurrency));
+                    setCategoryId(p.category_id ?? 0);
+                    setSplitMethod(p.split_method);
+                    if (p.payment_method) {
+                      setPaymentMethod(p.payment_method);
+                    }
+                    if (p.participants) {
+                      setParticipantIds(p.participants.map(pt => pt.member_id));
+                    }
+                    toast.show(`Applied "${tpl.name}"`, 'info');
+                  }}
                 />
               ))}
             </ScrollView>
+          ) : null}
 
-            {splitMethod === 'itemized' ? (
-              <View>
-                <View style={{flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 4}}>
-                  <Txt variant="small" color={colors.muted}>Receipt items</Txt>
-                  <Pressable onPress={openNewItem}>
-                    <Text style={{color: colors.primary, fontSize: 12, fontFamily: fonts.medium}}>+ Add item</Text>
-                  </Pressable>
+          <ReceiptOcrCard
+            currency={currency}
+            isOnline={isOnline}
+            files={localFiles}
+            onAddFile={file => setLocalFiles(prev => [...prev, file])}
+            onReplaceFile={(idx, file) =>
+              setLocalFiles(prev => prev.map((f, i) => (i === idx ? file : f)))
+            }
+            onRemoveFile={idx =>
+              setLocalFiles(prev => prev.filter((_, i) => i !== idx))
+            }
+            ocrScan={ocrScan}
+            ocrLoading={ocrLoading}
+            onRunOcr={runOcrScan}
+            onRetryOcr={retryOcrScan}
+            onApplyParsed={applyParsedReceipt}
+            onError={msg => toast.show(msg, 'error')}
+          />
+
+          <Card style={{ gap: theme.spacing.md, marginBottom: theme.spacing.lg }}>
+            <Input
+              label="What was it for?"
+              placeholder="Dinner at Thalassa"
+              required
+              value={title}
+              onChangeText={setTitle}
+              error={errors.title}
+            />
+            <View style={{ flexDirection: 'row', gap: theme.spacing.sm, alignItems: 'flex-end' }}>
+              <View style={{ flex: 1 }}>
+                <AmountInput
+                  label="Amount"
+                  currency={currency}
+                  value={amount}
+                  onChangeText={setAmount}
+                  error={errors.amount}
+                  required
+                />
+              </View>
+              <View style={{ width: 96 }}>
+                <SelectField
+                  label="Curr"
+                  options={CURRENCY_OPTIONS}
+                  value={currency}
+                  onChange={setCurrency}
+                  sheetTitle="Expense currency"
+                />
+              </View>
+            </View>
+            {currency !== baseCurrency ? (
+              <Input
+                label={`Exchange rate (1 ${currency} = ? ${baseCurrency})`}
+                value={exchangeRate}
+                onChangeText={setExchangeRate}
+                keyboardType="decimal-pad"
+              />
+            ) : null}
+            <SelectField
+              label="Category"
+              options={categoryOptions}
+              value={categoryId}
+              onChange={setCategoryId}
+              sheetTitle="Choose category"
+            />
+            <View style={{ flexDirection: 'row', gap: theme.spacing.sm }}>
+              <View style={{ flex: 1 }}>
+                <DateField
+                  label="Date"
+                  value={date}
+                  onChange={setDate}
+                  required
+                />
+              </View>
+              <View style={{ flex: 1 }}>
+                <SelectField
+                  label="Payment method"
+                  options={PAYMENT_METHODS}
+                  value={paymentMethod}
+                  onChange={setPaymentMethod}
+                  sheetTitle="Payment method"
+                />
+              </View>
+            </View>
+
+            <Button
+              label={showMoreDetails ? 'Hide extra details' : 'Add merchant, location, tags & draft'}
+              size="sm"
+              variant="ghost"
+              onPress={() => setShowMoreDetails(v => !v)}
+            />
+
+            {showMoreDetails ? (
+              <View style={{ gap: theme.spacing.md }}>
+                <Input
+                  label="Merchant"
+                  placeholder="Curlies Beach Shack"
+                  value={merchantName}
+                  onChangeText={setMerchantName}
+                  leftAccessory={<Store color={theme.colors.textSubtle} size={17} />}
+                />
+                <Input
+                  label="Location"
+                  placeholder="Anjuna, Goa"
+                  value={locationName}
+                  onChangeText={setLocationName}
+                  leftAccessory={<MapPin color={theme.colors.textSubtle} size={17} />}
+                />
+                <View
+                  style={{
+                    alignItems: 'center',
+                    flexDirection: 'row',
+                    gap: theme.spacing.xs,
+                  }}
+                >
+                  <Button
+                    icon={MapPin}
+                    label={
+                      latitude !== null && longitude !== null
+                        ? `Pinned (${latitude.toFixed(3)}, ${longitude.toFixed(3)})`
+                        : 'Pick on offline map'
+                    }
+                    size="sm"
+                    variant="soft"
+                    onPress={() => {
+                      if (!tripId) return;
+                      const key = `expense-loc-${Date.now()}`;
+                      const unsubscribe = registerLocationPickListener(
+                        key,
+                        picked => {
+                          setLocationName(picked.locationName);
+                          setLatitude(picked.latitude);
+                          setLongitude(picked.longitude);
+                          setShowMoreDetails(true);
+                          unsubscribe();
+                        },
+                      );
+                      navigation.navigate('OfflineMap', {
+                        tripId,
+                        pickKey: key,
+                        initialLocationName: locationName,
+                        initialLatitude: latitude,
+                        initialLongitude: longitude,
+                      });
+                    }}
+                    style={{ flex: 1 }}
+                  />
+                  {latitude !== null && longitude !== null ? (
+                    <Button
+                      label="Clear pin"
+                      size="sm"
+                      variant="ghost"
+                      onPress={() => {
+                        setLatitude(null);
+                        setLongitude(null);
+                      }}
+                    />
+                  ) : null}
                 </View>
-                {items.map(item => (
-                  <Pressable key={item.id} onPress={() => editItem(item)} style={[styles.itemRow, {borderColor: colors.border}]}>
-                    <View style={{flex: 1}}>
-                      <Txt variant="small" style={{fontFamily: fonts.medium}}>{item.name}</Txt>
-                      <Txt variant="caption" color={colors.muted}>
-                        {item.quantity} × {formatMoney(item.unit_price_minor, currency)} · {item.member_ids.length} member{item.member_ids.length === 1 ? '' : 's'}
-                      </Txt>
-                    </View>
-                    <Txt variant="small" style={{fontFamily: fonts.medium}}>
-                      {formatMoney(Math.round(Number(item.quantity) * item.unit_price_minor) - item.discount_minor, currency)}
-                    </Txt>
-                    <Pressable onPress={() => setItems(prev => prev.filter(row => row.id !== item.id))} style={{marginLeft: 10}}>
-                      <Trash2 size={15} color={colors.muted} />
-                    </Pressable>
-                  </Pressable>
-                ))}
-                <View style={{flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 12}}>
-                  <Txt variant="small" color={colors.muted}>Charges & taxes</Txt>
-                  <Pressable onPress={() => setChargeModalOpen(true)}>
-                    <Text style={{color: colors.primary, fontSize: 12, fontFamily: fonts.medium}}>+ Add charge</Text>
-                  </Pressable>
-                </View>
-                {charges.map(charge => (
-                  <View key={charge.id} style={[styles.itemRow, {borderColor: colors.border}]}>
-                    <Text style={{flex: 1, fontSize: 12, color: colors.textSoft, textTransform: 'capitalize'}}>{charge.label}</Text>
-                    <Txt variant="small">{formatMoney(charge.amount_minor, currency)}</Txt>
-                    <Pressable onPress={() => setCharges(prev => prev.filter(row => row.id !== charge.id))} style={{marginLeft: 10}}>
-                      <X size={14} color={colors.muted} />
-                    </Pressable>
-                  </View>
-                ))}
-                <View style={{flexDirection: 'row', gap: 10, marginTop: 10}}>
-                  <View style={{flex: 1}}>
-                    <AmountField label="Discount" value={discount} onChange={setDiscount} currency={currency} />
-                  </View>
-                  <View style={{flex: 1}}>
-                    <FormField label="Round off (+/−)">
-                      <Input keyboardType="numbers-and-punctuation" placeholder="0.00" value={roundOff} onChangeText={setRoundOff} />
-                    </FormField>
-                  </View>
-                </View>
-                <View style={{flexDirection: 'row', justifyContent: 'space-between', marginTop: 12}}>
-                  <Txt variant="small" color={colors.muted}>Receipt total</Txt>
-                  <Txt variant="body" style={{fontFamily: fonts.medium}}>{formatMoney(Math.max(0, itemExpected.total), currency)}</Txt>
-                </View>
+                <Input
+                  label="Time (HH:MM)"
+                  placeholder="20:30"
+                  value={time}
+                  onChangeText={setTime}
+                  leftAccessory={<Clock color={theme.colors.textSubtle} size={17} />}
+                />
+                <Input
+                  label="Tags (comma-separated)"
+                  placeholder="dinner, beach"
+                  value={tagsText}
+                  onChangeText={setTagsText}
+                  leftAccessory={<Tag color={theme.colors.textSubtle} size={17} />}
+                />
+                <Input
+                  label="Notes"
+                  placeholder="Optional details"
+                  value={notes}
+                  onChangeText={setNotes}
+                  multiline
+                />
+                <SwitchRow
+                  title="Save as draft"
+                  subtitle="Drafts do not affect balances or budgets until recorded"
+                  value={saveAsDraft}
+                  onValueChange={setSaveAsDraft}
+                />
               </View>
             ) : null}
-
-            <View style={[styles.sectionHeader, {marginTop: 10}]}>
-              <Txt variant="small" color={colors.muted}>Participants</Txt>
-              <Pressable onPress={() => setSelectedIds(selectedIds.length === members.length ? [] : members.map(member => member.id))}>
-                <Text style={{color: colors.primary, fontSize: 12, fontFamily: fonts.medium}}>
-                  {selectedIds.length === members.length ? 'Clear all' : 'Select all'}
-                </Text>
-              </Pressable>
-            </View>
-
-            {splitMethod === 'percentage' ? (
-              <Pressable onPress={evenlyPercentages} style={{alignSelf: 'flex-start', marginBottom: 6}}>
-                <Text style={{color: colors.primary, fontSize: 11}}>Split 100% evenly</Text>
-              </Pressable>
-            ) : null}
-            {splitMethod === 'shares' ? (
-              <Pressable onPress={evenlyShares} style={{alignSelf: 'flex-start', marginBottom: 6}}>
-                <Text style={{color: colors.primary, fontSize: 11}}>Set 1 share each</Text>
-              </Pressable>
-            ) : null}
-
-            {members.map(member => {
-              const checked = selectedIds.includes(member.id);
-              return (
-                <View key={member.id} style={[styles.participantRow, {borderColor: colors.border}]}>
-                  <Pressable
-                    onPress={() => toggleParticipant(member.id)}
-                    style={{flexDirection: 'row', alignItems: 'center', flex: 1}}>
-                    <View
-                      style={[
-                        styles.checkbox,
-                        {borderColor: checked ? colors.primary : colors.border, backgroundColor: checked ? colors.primary : 'transparent'},
-                      ]}>
-                      {checked ? <Check size={12} color="#FFFFFF" /> : null}
-                    </View>
-                    <Avatar name={member.display_name} url={member.avatar_url} size={30} />
-                    <Txt variant="body" style={{marginLeft: 9, flex: 1}} numberOfLines={1}>{member.display_name}</Txt>
-                  </Pressable>
-                  {checked && splitMethod === 'exact' ? (
-                    <Input
-                      placeholder="0.00"
-                      keyboardType="decimal-pad"
-                      value={exactValues[member.id] ?? ''}
-                      onChangeText={value => setExactValues(prev => ({...prev, [member.id]: value}))}
-                      style={{width: 92}}
-                    />
-                  ) : null}
-                  {checked && splitMethod === 'percentage' ? (
-                    <View style={{flexDirection: 'row', alignItems: 'center'}}>
-                      <Input
-                        placeholder="0"
-                        keyboardType="decimal-pad"
-                        value={percentValues[member.id] ?? ''}
-                        onChangeText={value => setPercentValues(prev => ({...prev, [member.id]: value}))}
-                        style={{width: 72}}
-                      />
-                      <Txt variant="caption" color={colors.muted} style={{marginLeft: 4}}>%</Txt>
-                    </View>
-                  ) : null}
-                  {checked && splitMethod === 'shares' ? (
-                    <Input
-                      placeholder="0"
-                      keyboardType="number-pad"
-                      value={shareValues[member.id] ?? ''}
-                      onChangeText={value => setShareValues(prev => ({...prev, [member.id]: value}))}
-                      style={{width: 72}}
-                    />
-                  ) : null}
-                  {checked && splitMethod === 'adjustment' ? (
-                    <Input
-                      placeholder="+/-0"
-                      keyboardType="numbers-and-punctuation"
-                      value={adjustValues[member.id] ?? ''}
-                      onChangeText={value => setAdjustValues(prev => ({...prev, [member.id]: value}))}
-                      style={{width: 82}}
-                    />
-                  ) : null}
-                  {checked && splitMethod === 'individual' ? (
-                    <Txt variant="caption" color={colors.primary}>Only me</Txt>
-                  ) : null}
-                  {checked ? (
-                    <Txt variant="caption" color={colors.muted} style={{marginLeft: 10, minWidth: 52, textAlign: 'right'}}>
-                      {preview.splits.find(split => split.member_id === member.id)
-                        ? formatMoney(preview.splits.find(split => split.member_id === member.id)?.amount_minor ?? 0, currency)
-                        : '—'}
-                    </Txt>
-                  ) : null}
-                </View>
-              );
-            })}
           </Card>
 
-          <Card style={{marginTop: 12}}>
-            <FormField label="Notes (optional)">
-              <Input placeholder="Anything the crew should know" value={notes} onChangeText={setNotes} multiline style={{minHeight: 70, textAlignVertical: 'top'}} />
-            </FormField>
-            <FormField label="Description (optional)">
-              <Input value={description} onChangeText={setDescription} />
-            </FormField>
-            <FormField label="Invoice number (optional)">
-              <Input value={invoiceNumber} onChangeText={setInvoiceNumber} />
-            </FormField>
-          </Card>
-
-          <Card style={{marginTop: 12, backgroundColor: colors.surfaceAlt}}>
-            <View style={{flexDirection: 'row', justifyContent: 'space-between'}}>
-              <Txt variant="small" color={colors.muted}>Allocated</Txt>
-              <Txt variant="small" color={preview.error ? colors.danger : colors.textSoft}>
-                {preview.error ?? `${formatMoney(preview.splits.reduce((sum, split) => sum + split.amount_minor, 0), currency)} of ${formatMoney(effectiveTotal, currency)}`}
-              </Txt>
-            </View>
-          </Card>
-        </ScrollView>
-
-        <View style={[styles.saveBar, {backgroundColor: colors.bg, borderTopColor: colors.border}]}>
-          <Button
-            title="Add expense"
-            onPress={() => submit(false)}
-            loading={saving}
-            style={{flex: 1}}
+          <MultiPayerCard
+            members={members}
+            currency={currency}
+            totalMinor={amountMinor}
+            multiPayerMode={multiPayerMode}
+            onToggleMultiPayer={setMultiPayerMode}
+            singlePayerId={paidBy}
+            onSelectSinglePayer={setPaidBy}
+            payerAmounts={payerAmounts}
+            onChangePayerAmount={(id, val) =>
+              setPayerAmounts(prev => ({ ...prev, [id]: val }))
+            }
+            payFromFund={payFromFund}
+            fundAvailableMinor={fundQuery.data?.available_minor ?? null}
+            fundAmount={fundAmount}
+            onToggleFund={setPayFromFund}
+            onChangeFundAmount={setFundAmount}
+            error={errors.payers}
           />
-        </View>
-      </KeyboardAvoidingView>
 
-      <ModalSheet visible={payerSheetOpen} onClose={() => setPayerSheetOpen(false)} title="Who paid?">
-        {members.map(member => (
-          <Pressable
-            key={member.id}
-            onPress={() => {
-              setPayerId(member.id);
-              setPayerMode('single');
-              setPayerSheetOpen(false);
+          <SplitEditorCard
+            members={members}
+            currency={currency}
+            totalMinor={amountMinor}
+            splitMethod={splitMethod}
+            onChangeSplitMethod={handleChangeSplitMethod}
+            participantIds={participantIds}
+            onChangeParticipantIds={setParticipantIds}
+            exactValues={exactValues}
+            onChangeExactValue={(id, val) =>
+              setExactValues(prev => ({ ...prev, [id]: val }))
+            }
+            percentValues={percentValues}
+            onChangePercentValue={(id, val) =>
+              setPercentValues(prev => ({ ...prev, [id]: val }))
+            }
+            shareValues={shareValues}
+            onChangeShareValue={(id, val) =>
+              setShareValues(prev => ({ ...prev, [id]: val }))
+            }
+            adjustmentValues={adjustmentValues}
+            onChangeAdjustmentValue={(id, val) =>
+              setAdjustmentValues(prev => ({ ...prev, [id]: val }))
+            }
+            items={items}
+            onChangeItems={setItems}
+            cgst={cgst}
+            sgst={sgst}
+            serviceCharge={serviceCharge}
+            tip={tip}
+            discount={discount}
+            chargeDistribution={chargeDistribution}
+            onChangeCharges={patch => {
+              if (patch.cgst !== undefined) setCgst(patch.cgst);
+              if (patch.sgst !== undefined) setSgst(patch.sgst);
+              if (patch.serviceCharge !== undefined)
+                setServiceCharge(patch.serviceCharge);
+              if (patch.tip !== undefined) setTip(patch.tip);
+              if (patch.discount !== undefined) setDiscount(patch.discount);
+              if (patch.chargeDistribution !== undefined)
+                setChargeDistribution(patch.chargeDistribution);
             }}
-            style={[styles.payerRow, {borderColor: colors.border}]}>
-            <Avatar name={member.display_name} url={member.avatar_url} size={34} />
-            <Txt variant="body" style={{flex: 1, marginLeft: 10}}>{member.display_name}</Txt>
-            {payerId === member.id ? <Check size={18} color={colors.primary} /> : null}
-          </Pressable>
-        ))}
-      </ModalSheet>
+            computation={splitComputation}
+            savedGroups={savedGroupsQuery.data ?? []}
+            onApplySavedGroup={group => {
+              setSplitMethod(group.split_method);
+              setParticipantIds(group.participant_ids);
+              toast.show(`Applied "${group.name}"`, 'info');
+            }}
+            onSaveSplitGroup={name => {
+              if (!tripId) return;
+              api.savedSplitGroups
+                .create(tripId, {
+                  name,
+                  split_method:
+                    splitMethod === 'itemized' || splitMethod === 'individual'
+                      ? 'equal'
+                      : splitMethod,
+                  participant_ids: participantIds,
+                })
+                .then(() => {
+                  queryClient.invalidateQueries({
+                    queryKey: queryKeys.savedSplitGroups(tripId),
+                  });
+                  toast.show('Split group saved', 'success');
+                })
+                .catch(err => toast.show(errorMessage(err), 'error'));
+            }}
+            error={errors.participants}
+          />
 
-      <ModalSheet visible={itemModalOpen} onClose={() => setItemModalOpen(false)} title={editingItemId ? 'Edit item' : 'Add receipt item'}>
-        <FormField label="Item name">
-          <Input placeholder="Butter garlic prawns" value={itemDraft.name} onChangeText={value => setItemDraft(prev => ({...prev, name: value}))} />
-        </FormField>
-        <View style={{flexDirection: 'row', gap: 10}}>
-          <View style={{flex: 0.8}}>
-            <FormField label="Qty">
-              <Input keyboardType="decimal-pad" value={itemDraft.quantity} onChangeText={value => setItemDraft(prev => ({...prev, quantity: value}))} />
-            </FormField>
-          </View>
-          <View style={{flex: 1.2}}>
-            <AmountField label="Unit price" value={itemDraft.price} onChange={value => setItemDraft(prev => ({...prev, price: value}))} currency={currency} />
-          </View>
-        </View>
-        <AmountField label="Item discount (optional)" value={itemDraft.discount} onChange={value => setItemDraft(prev => ({...prev, discount: value}))} currency={currency} />
-        <Txt variant="caption" color={colors.muted} style={{marginTop: 10}}>Shared by</Txt>
-        <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8}}>
-          {selectedMembers.map(member => {
-            const selected = itemDraft.memberIds.includes(member.id);
-            return (
-              <Chip
-                key={member.id}
-                label={member.display_name}
-                selected={selected}
-                onPress={() =>
-                  setItemDraft(prev => ({
-                    ...prev,
-                    memberIds: selected ? prev.memberIds.filter(id => id !== member.id) : [...prev.memberIds, member.id],
-                  }))
-                }
+          <View style={{ gap: theme.spacing.sm }}>
+            <Button
+              icon={FileCheck2}
+              label={
+                expenseId
+                  ? 'Save changes'
+                  : saveAsDraft
+                    ? 'Save draft'
+                    : 'Record expense'
+              }
+              loading={mutation.isPending}
+              onPress={() => mutation.mutate(false)}
+              size="lg"
+              fullWidth
+            />
+            {isOnline && !expenseId ? (
+              <Button
+                icon={BookmarkPlus}
+                label="Save as reusable template"
+                variant="outline"
+                onPress={() => setSaveTemplateOpen(true)}
+                fullWidth
               />
-            );
-          })}
-        </View>
-        <Button title={editingItemId ? 'Save item' : 'Add item'} onPress={saveItem} style={{marginTop: 16}} />
-      </ModalSheet>
+            ) : null}
+          </View>
+        </>
+      )}
 
-      <ModalSheet visible={chargeModalOpen} onClose={() => setChargeModalOpen(false)} title="Add charge or tax">
-        <FormField label="Type">
-          <SelectField
-            options={[
-              {value: 'cgst', label: 'CGST'},
-              {value: 'sgst', label: 'SGST'},
-              {value: 'igst', label: 'IGST'},
-              {value: 'service_charge', label: 'Service charge'},
-              {value: 'delivery_charge', label: 'Delivery'},
-              {value: 'tip', label: 'Tip'},
-              {value: 'other', label: 'Other'},
-            ]}
-            value={chargeDraft.type}
-            onChange={value => setChargeDraft(prev => ({...prev, type: value as DraftCharge['type']}))}
+      <CalculatorSheet
+        visible={calcOpen}
+        initialValue={amount}
+        onApply={setAmount}
+        onClose={() => setCalcOpen(false)}
+      />
+
+      <BottomSheet
+        visible={saveTemplateOpen}
+        onClose={() => setSaveTemplateOpen(false)}
+        title="Save expense template"
+      >
+        <View style={{ gap: theme.spacing.md }}>
+          <Input
+            label="Template name"
+            placeholder="Daily scooter fuel"
+            value={templateName}
+            onChangeText={setTemplateName}
           />
-        </FormField>
-        <AmountField label="Amount" value={chargeDraft.amount} onChange={value => setChargeDraft(prev => ({...prev, amount: value}))} currency={currency} />
-        <FormField label="Distribution">
-          <SegmentedControl
-            options={[
-              {value: 'proportional', label: 'Proportional'},
-              {value: 'equal', label: 'Equally'},
-            ]}
-            value={chargeDraft.distribution}
-            onChange={value => setChargeDraft(prev => ({...prev, distribution: value as 'equal' | 'proportional'}))}
+          <Button
+            label="Save template"
+            onPress={() => {
+              const payload = buildPayload(true);
+              if (!payload || !tripId || templateName.trim().length < 2) {
+                toast.show(
+                  'Fill valid expense details and a template name.',
+                  'error',
+                );
+                return;
+              }
+              api.templates
+                .create(tripId, { name: templateName.trim(), payload })
+                .then(() => {
+                  queryClient.invalidateQueries({
+                    queryKey: queryKeys.templates(tripId),
+                  });
+                  setSaveTemplateOpen(false);
+                  setTemplateName('');
+                  toast.show('Template saved', 'success');
+                })
+                .catch(err => toast.show(errorMessage(err), 'error'));
+            }}
+            fullWidth
           />
-        </FormField>
-        <Button title="Add charge" onPress={saveCharge} style={{marginTop: 14}} />
-      </ModalSheet>
-    </SafeAreaView>
+        </View>
+      </BottomSheet>
+    </Screen>
   );
 }
-
-const styles = StyleSheet.create({
-  header: {flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: 8, paddingBottom: 8},
-  receiptRow: {flexDirection: 'row'},
-  receiptChip: {flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: 20, paddingHorizontal: 10, paddingVertical: 6},
-  categoryChip: {flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: 20, paddingHorizontal: 11, paddingVertical: 8},
-  categoryDot: {width: 8, height: 8, borderRadius: 4, marginRight: 6},
-  sectionHeader: {flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center'},
-  selectRow: {flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: radius.md, padding: 10, marginTop: 10},
-  fundIcon: {width: 32, height: 32, borderRadius: 10, alignItems: 'center', justifyContent: 'center'},
-  participantRow: {flexDirection: 'row', alignItems: 'center', paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth},
-  checkbox: {width: 20, height: 20, borderRadius: 6, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center', marginRight: 8},
-  itemRow: {flexDirection: 'row', alignItems: 'center', paddingVertical: 9, borderBottomWidth: StyleSheet.hairlineWidth},
-  payerRow: {flexDirection: 'row', alignItems: 'center', paddingVertical: 11, borderBottomWidth: StyleSheet.hairlineWidth},
-  saveBar: {paddingHorizontal: 16, paddingTop: 10, paddingBottom: 10, borderTopWidth: StyleSheet.hairlineWidth},
-  error: {padding: 11, borderRadius: 12, marginBottom: 12},
-});

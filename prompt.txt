@@ -1,0 +1,1742 @@
+# Build a Complete Group Trip Expense Tracker — GoaSplit
+
+## 1. Project objective
+
+Act as a senior full-stack developer, software architect, UI/UX designer, database architect and QA engineer.
+
+Build a complete, production-ready, mobile-first group travel expense tracking and bill-splitting application named **GoaSplit**.
+
+The application is initially intended for a group of friends travelling to Goa, India, but must support multiple trips and be reusable for future vacations, group outings and shared expenses.
+
+Combine the best functionality of Splitwise, Tricount and modern personal expense management applications.
+
+The application must be fully functional, with real backend APIs, persistent database storage, authentication, receipt scanning, expense splitting, settlement calculations, budget management and reports.
+
+Do not create only a frontend prototype with mock data.
+
+## 2. Development instructions
+
+- Inspect the existing repository, dependencies, architecture and coding conventions before implementing anything.
+- Reuse existing functionality where appropriate.
+- If the repository is empty, initialize the recommended technology stack.
+- Create an implementation plan and maintain a development checklist.
+- Implement each module completely, including frontend, backend, validation, authorization and testing.
+- Do not leave placeholder buttons, unfinished pages, dummy APIs or hardcoded calculation results.
+- Make reasonable implementation decisions without repeatedly asking questions.
+- Never overwrite unrelated existing functionality.
+- Ensure all financial calculations are accurate.
+- Run tests, builds, linting and database migrations as part of implementation.
+- Document all required environment variables and deployment steps.
+
+## 3. Technology stack
+
+Use the following stack for a greenfield project:
+
+### Frontend
+
+- React
+- TypeScript
+- Vite
+- Tailwind CSS
+- shadcn/ui
+- Lucide React icons
+- TanStack Query
+- React Hook Form
+- Zod validation
+- Recharts
+- Dexie.js and IndexedDB
+- Vite PWA plugin
+
+### Backend
+
+- Laravel REST API
+- PHP
+- Laravel Sanctum authentication
+- MySQL database
+- Laravel queues for background tasks
+- Laravel scheduler for reminders and recurring expenses
+- Private file storage
+- Laravel notifications
+- Dompdf for PDF reports
+
+Use compatible stable dependency versions.
+
+Keep the architecture simple enough for a small group of users and avoid unnecessary microservices.
+
+## 4. UI/UX design requirements
+
+Create a premium, visually appealing, modern travel finance application.
+
+Use an aesthetic inspired by Goa's beaches, sunsets and tropical atmosphere.
+
+### Design system
+
+- Primary color: ocean teal.
+- Secondary color: sunset orange.
+- Background: warm off-white.
+- Success: emerald green.
+- Outstanding payment: amber.
+- Negative balances: red.
+- Support light and dark modes.
+- Use modern typography such as Inter or Plus Jakarta Sans.
+- Rounded cards, subtle shadows and consistent spacing.
+- Smooth animations and micro-interactions.
+- Skeleton loading states.
+- Toast notifications.
+- Empty states with meaningful actions.
+- Confirmation dialogs for destructive actions.
+- Accessible color contrast.
+- Large touch targets.
+- Responsive layouts for mobile, tablet and desktop.
+
+Avoid excessive gradients, unnecessary animations and cluttered dashboards.
+
+### Mobile bottom navigation
+
+Create five primary navigation items:
+
+1. Home
+2. Expenses
+3. Add Expense — prominent center button
+4. Balances
+5. Profile
+
+The trip dashboard should provide quick access to members, budget, reports, activity, settings and settlements.
+
+Use a sidebar for desktop navigation.
+
+## 5. Authentication and user management
+
+Implement:
+
+- User registration.
+- Email and password login.
+- Forgot password.
+- Password reset.
+- Remember login.
+- Secure logout.
+- Profile editing.
+- Profile photo upload.
+- Display name.
+- Optional mobile number.
+- Optional UPI ID.
+- Preferred currency.
+- Notification preferences.
+- Theme preferences.
+- Account deletion with appropriate handling of historical ledger entries.
+
+Never expose one user's private account information to unrelated users.
+
+UPI IDs should only be visible to authorized users who need them for settlements.
+
+## 6. Trip management
+
+Allow users to create multiple trips.
+
+Each trip should contain:
+
+- Trip name.
+- Destination.
+- Description.
+- Cover image.
+- Start date.
+- End date.
+- Default currency.
+- Timezone.
+- Total planned budget.
+- Optional per-person budget.
+- Trip creator.
+- Trip members.
+- Trip status.
+
+Trip statuses:
+
+- Upcoming.
+- Active.
+- Completed.
+- Archived.
+
+Provide:
+
+- Create trip.
+- Edit trip.
+- Duplicate trip settings.
+- Switch between trips.
+- Archive trip.
+- Restore trip.
+- Close trip.
+- Reopen trip.
+- Delete trip with appropriate authorization and safeguards.
+
+Allow users to add pre-trip expenses such as hotel reservations, train tickets and flight bookings.
+
+Set INR as the default currency and Asia/Kolkata as the default timezone.
+
+Do not hardcode the destination to Goa.
+
+## 7. Group members and invitations
+
+Allow a trip creator to invite friends through:
+
+- Shareable invitation link.
+- Unique join code.
+- QR code.
+- Native share sheet.
+- WhatsApp sharing.
+- Email invitation when mail is configured.
+
+Implement expiring and revocable invitation tokens.
+
+### Member roles
+
+**Owner**
+
+- Full trip management.
+- Transfer ownership.
+- Manage permissions.
+- Archive or close trip.
+
+**Admin**
+
+- Manage members and group expenses.
+- Manage categories and budgets.
+- View reports.
+
+**Member**
+
+- Add expenses.
+- View shared expenses.
+- Participate in splits.
+- Record payments.
+- Add comments.
+- Edit or delete authorized expenses.
+
+Support placeholder members for friends who have not registered yet.
+
+Placeholder members should participate in calculations and be claimable by the correct registered user through an authorized invitation flow.
+
+Do not create duplicate balances when a placeholder member registers.
+
+Provide member details including:
+
+- Total amount paid.
+- Total expense share.
+- Amount to receive.
+- Amount to pay.
+- Confirmed settlements.
+- Outstanding balance.
+- Participation history.
+
+Do not permanently remove members with historical financial records. Use an inactive membership status.
+
+## 8. Home dashboard
+
+Create a personalized trip dashboard showing:
+
+- Trip cover image.
+- Trip name and destination.
+- Trip dates.
+- Countdown to trip.
+- Current trip day.
+- Total number of members.
+- Total shared expenses.
+- My total contribution.
+- My actual expense share.
+- My personal expenses.
+- My total trip cost.
+- Amount I owe.
+- Amount owed to me.
+- Confirmed settlement amount.
+- Remaining group budget.
+- Remaining personal budget.
+- Budget progress bar.
+- Recent transactions.
+- Spending by category.
+- Daily spending chart.
+- Pending settlements.
+- Recent activity.
+
+Add quick-action buttons for:
+
+- Add expense.
+- Scan receipt.
+- Split expense.
+- Settle up.
+- Invite friend.
+- View reports.
+- View budget.
+
+All values must be calculated from actual database records.
+
+Clearly distinguish money paid from money consumed and outstanding debt.
+
+## 9. Expense management
+
+Implement complete expense CRUD functionality.
+
+An expense should support:
+
+- Title.
+- Description.
+- Amount.
+- Currency.
+- Category.
+- Subcategory.
+- Transaction date.
+- Transaction time.
+- Merchant name.
+- Location name.
+- Optional geographic coordinates with permission.
+- Payment method.
+- One or multiple payers.
+- Participating members.
+- Split method.
+- Receipt attachments.
+- Notes.
+- Tags.
+- Created by.
+- Created date.
+- Updated date.
+- Expense status.
+
+Payment methods:
+
+- Cash.
+- UPI.
+- Debit card.
+- Credit card.
+- Bank transfer.
+- Other.
+
+Expense statuses:
+
+- Draft.
+- Recorded.
+- Deleted or voided.
+
+Only recorded expenses should affect balances and budgets.
+
+Support:
+
+- Create expense.
+- Edit expense.
+- Delete expense.
+- Restore deleted expense.
+- Duplicate expense.
+- Save as draft.
+- Attach multiple receipts.
+- Expense comments.
+- Expense history.
+- Recurring expenses.
+- Reusable expense templates.
+- Quick-add expenses.
+- In-app amount calculator.
+- Mark suspected duplicate expenses.
+
+Ask for confirmation before recording a duplicated expense.
+
+When duplicating an expense, use the current date by default and do not duplicate settlement history.
+
+### Expense categories
+
+Provide default categories:
+
+- Food.
+- Breakfast.
+- Lunch.
+- Dinner.
+- Snacks.
+- Drinks and alcohol.
+- Accommodation.
+- Flights.
+- Train.
+- Bus.
+- Taxi and cab.
+- Bike rental.
+- Car rental.
+- Petrol and diesel.
+- Parking.
+- Tolls.
+- Water sports.
+- Adventure activities.
+- Club and nightlife.
+- Sightseeing.
+- Shopping.
+- Groceries.
+- Medical.
+- Emergency.
+- Tips.
+- Miscellaneous.
+
+Allow admins to create, edit and archive custom categories.
+
+Every category should have an icon and a color.
+
+## 10. Expense splitting functionality
+
+This is a critical module.
+
+Implement all the following split methods.
+
+### A. Equal split
+
+Divide the expense equally among selected participants.
+
+Example:
+
+Total expense: ₹2,000.
+
+Four participants.
+
+Each owes ₹500.
+
+Allow selected members to be excluded.
+
+### B. Exact amount split
+
+Allow the user to enter the amount owed by each participant.
+
+Example:
+
+Total expense: ₹2,000.
+
+- Person A: ₹800.
+- Person B: ₹600.
+- Person C: ₹400.
+- Person D: ₹200.
+
+Validate that allocated amounts equal the expense total.
+
+Show the remaining unallocated amount in real time.
+
+### C. Percentage split
+
+Allow different percentages for each participant.
+
+Example:
+
+- Person A: 40%.
+- Person B: 30%.
+- Person C: 20%.
+- Person D: 10%.
+
+Validate that the percentages total 100%.
+
+### D. Shares or ratio-based split
+
+Allow members to receive a different number of shares.
+
+Example:
+
+- Person A: 2 shares.
+- Person B: 2 shares.
+- Person C: 1 share.
+
+For a ₹1,500 expense:
+
+- Person A: ₹600.
+- Person B: ₹600.
+- Person C: ₹300.
+
+### E. Item-wise split
+
+Allow users to enter individual receipt items and assign each item to one or multiple members.
+
+Each item should contain:
+
+- Item name.
+- Quantity.
+- Unit price.
+- Discount.
+- Line total.
+- Assigned members.
+- Item-level split method.
+
+Support shared items.
+
+Example:
+
+- Pizza shared by all members.
+- Beer shared only by selected members.
+- Personal meal assigned to a single person.
+
+Support GST, service charges, delivery charges, tips, discounts and rounding adjustments.
+
+Allow shared additional charges to be distributed:
+
+- Equally.
+- Proportionally to item consumption.
+- Using custom amounts.
+
+Validate that the final sum of participant expenses equals the receipt total.
+
+### F. Adjustment-based split
+
+Allow members to receive additional or reduced shares of an expense before distributing the remaining amount.
+
+Useful when one member orders an additional item.
+
+### G. Individual expense
+
+Allow an expense to be assigned completely to one member.
+
+If another member pays for it, record the resulting debt correctly.
+
+### H. Multiple payers
+
+Support more than one person contributing towards a single expense.
+
+Example:
+
+Hotel bill: ₹10,000.
+
+- Person A pays ₹6,000.
+- Person B pays ₹4,000.
+
+Five members share the expense equally.
+
+Each member's share is ₹2,000.
+
+Validate that all payer contributions equal the expense total.
+
+Payers do not have to be included among the participants.
+
+### Split UX
+
+- Select all members.
+- Deselect all members.
+- Include or exclude specific members.
+- Search members.
+- Display member avatars.
+- Show each member's calculated amount instantly.
+- Show live split validation.
+- Remember preferred split method.
+- Support saved member combinations.
+- Provide an expense summary before saving.
+
+## 11. Financial calculation engine
+
+Build a centralized, independently tested financial calculation service.
+
+Store INR amounts as integer paise.
+
+Never use floating-point arithmetic for financial balances.
+
+For other currencies, respect the currency's minor unit rules.
+
+For every shared expense:
+
+- Total payer contributions must equal the expense total.
+- Total participant shares must equal the expense total.
+- The sum of all member balances must equal zero.
+
+Calculate each member's net balance as:
+
+Net balance = Total paid − Total allocated expense share + Confirmed settlements sent − Confirmed settlements received.
+
+Interpretation:
+
+- Positive balance: member should receive money.
+- Negative balance: member owes money.
+- Zero balance: member is settled.
+
+Use deterministic rounding and distribute leftover minor units consistently.
+
+For example, splitting ₹100 among three members must result in ₹33.34, ₹33.33 and ₹33.33.
+
+Use database transactions for all financial writes.
+
+Recalculate balances following:
+
+- Expense creation.
+- Expense editing.
+- Expense deletion.
+- Expense restoration.
+- Settlement confirmation.
+- Settlement reversal.
+- Refund recording.
+
+Never double-count a settlement as a new expense.
+
+Never trust client-side calculated values without server-side validation.
+
+## 12. Debt simplification algorithm
+
+Implement a debt simplification feature similar to Splitwise.
+
+Calculate the net balance of every member and generate repayment suggestions.
+
+Separate members into creditors and debtors.
+
+Match debtors with creditors, transfer the smaller outstanding amount, update balances and repeat until the balances are settled.
+
+Use a deterministic ordering and integer minor units.
+
+The resulting settlement recommendations must preserve every member's net position.
+
+A greedy algorithm is acceptable to reduce transactions; do not claim it always produces the mathematically minimum number.
+
+Allow users to toggle:
+
+- Original pairwise debts.
+- Simplified settlement suggestions.
+
+Retain the original expense history.
+
+Example:
+
+Person A owes Person B ₹500.
+
+Person B owes Person C ₹500.
+
+Simplified result:
+
+Person A pays Person C ₹500.
+
+Display suggestions using clear text, member avatars and directional arrows.
+
+## 13. Receipt scanning using OCR.space
+
+Integrate the OCR.space REST API for automatic receipt amount extraction.
+
+Official documentation:
+
+https://ocr.space/ocrapi
+
+### Receipt input options
+
+Allow users to:
+
+- Capture a receipt using the mobile camera.
+- Upload a receipt from the gallery.
+- Upload an image from local storage.
+- Upload supported PDF receipts.
+- Retake a photo.
+- Rotate and crop the receipt.
+- Preview the receipt.
+- Remove and replace attachments.
+
+Support common image formats and handle unsupported formats gracefully.
+
+Convert HEIC images when appropriate and supported.
+
+Optimize images before sending them to OCR while preserving text readability.
+
+Respect the configured OCR API plan's file size, format and page limits.
+
+### OCR API configuration
+
+Store these environment variables on the backend:
+
+OCR_SPACE_API_KEY=
+
+OCR_SPACE_API_URL=https://api.ocr.space/parse/image
+
+OCR_SPACE_ENGINE=2
+
+OCR_SPACE_TIMEOUT=30
+
+Create a dedicated OcrSpaceService class.
+
+Create an authenticated OCR endpoint such as:
+
+POST /api/trips/{tripId}/receipts/scan
+
+The backend should submit a multipart POST request to OCR.space.
+
+Include:
+
+- apikey in the request header.
+- file containing the receipt.
+- language=eng.
+- OCREngine=2.
+- isTable=true.
+- scale=true.
+- detectOrientation=true.
+- isOverlayRequired=true.
+
+Verify parameter compatibility against the official API documentation for the selected OCR engine.
+
+Never expose the OCR.space API key in the frontend, JavaScript bundle or public repository.
+
+### OCR response handling
+
+Process relevant response fields, including:
+
+- ParsedResults.
+- ParsedText.
+- TextOverlay when available.
+- OCRExitCode.
+- FileParseExitCode.
+- IsErroredOnProcessing.
+- ErrorMessage.
+- ErrorDetails.
+
+Handle:
+
+- Successful extraction.
+- Partial extraction.
+- No readable text.
+- Invalid API key.
+- API quota exceeded.
+- Unsupported files.
+- File too large.
+- API timeout.
+- Network failure.
+
+### Receipt data extraction
+
+OCR.space returns raw recognized text. Implement a separate receipt parsing service to extract structured information.
+
+Extract when available:
+
+- Merchant name.
+- Invoice number.
+- Receipt date.
+- Receipt time.
+- Currency.
+- Subtotal.
+- CGST.
+- SGST.
+- IGST.
+- Service charge.
+- Discount.
+- Tip.
+- Round-off.
+- Grand total.
+- Amount paid.
+- Payment method.
+- Line items.
+- Quantity.
+- Unit price.
+
+Support Indian receipt formats containing:
+
+- ₹.
+- Rs.
+- Rs.
+- INR.
+- Indian comma-separated amount formats.
+- Decimal amounts.
+
+Prioritize final payable amount labels such as:
+
+- Grand Total.
+- Net Amount.
+- Net Payable.
+- Total Payable.
+- Amount Payable.
+- Final Total.
+- Bill Total.
+- Invoice Total.
+- Total Amount.
+- Amount Paid.
+- Total.
+
+Avoid incorrectly extracting:
+
+- Subtotal.
+- Tax amount.
+- Cash tendered.
+- Change returned.
+- MRP.
+- Individual item amounts.
+- Invoice numbers.
+- GSTIN numbers.
+- Phone numbers.
+- Card numbers.
+- Outstanding balance unrelated to the current purchase.
+
+Use keyword matching, numeric parsing, text position, line proximity, context and arithmetic reconciliation.
+
+When multiple potential total amounts exist, rank them and show alternative candidates if necessary.
+
+Cross-check subtotal plus taxes and additional charges minus discounts against the final amount.
+
+Implement heuristic confidence scoring for parsed fields.
+
+Do not present custom confidence scores as official OCR.space confidence values.
+
+### Automatic expense creation workflow
+
+1. User taps Scan Receipt.
+2. User captures or uploads a receipt.
+3. Show image preview.
+4. Upload the image securely.
+5. Start OCR processing.
+6. Display a loading indicator.
+7. Parse the returned text.
+8. Automatically populate the expense amount.
+9. Populate merchant name, date and category when available.
+10. Set the current user as the default payer.
+11. Select all active group members by default.
+12. Apply an equal split by default.
+13. Allow the user to edit extracted values.
+14. Allow the user to change payer and participants.
+15. Show the final amount and split breakdown.
+16. Confirm and save the expense.
+17. Attach the original receipt.
+18. Update all group balances.
+
+Make this process as fast as possible.
+
+Provide a quick-save option when all required fields are valid and the user has reviewed the extracted total.
+
+Do not automatically create irreversible financial records from unverified OCR text.
+
+### OCR failure handling
+
+If scanning fails:
+
+- Preserve the receipt.
+- Preserve unsaved form data.
+- Show a retry button.
+- Allow manual amount entry.
+- Allow saving the expense as a draft.
+- Allow manually recording the expense with the attachment.
+
+Do not block expense creation if OCR.space is unavailable.
+
+Never randomly generate or hallucinate an amount.
+
+### OCR optimization
+
+- Cache OCR results using a SHA-256 image hash scoped appropriately to authorized users or trips.
+- Prevent repeated OCR requests for the same attachment.
+- Implement server-side rate limiting.
+- Configure usage limits.
+- Track OCR usage statistics.
+- Use controlled retries with backoff for temporary failures.
+- Use a background job where appropriate.
+- Prevent duplicate expenses when retrying OCR.
+- Store scan status separately from expense status.
+- Retain extracted text only as needed.
+- Do not log sensitive receipt information or API keys.
+
+Show users that receipt images are sent to an external OCR provider.
+
+## 14. Receipt and duplicate detection
+
+Implement duplicate warnings based on:
+
+- Image hash.
+- Merchant.
+- Invoice number.
+- Transaction date.
+- Expense amount.
+- Existing matching expenses within the same trip.
+
+Do not silently reject legitimate expenses with the same amount.
+
+Allow authorized users to override duplicate warnings.
+
+Create a receipt gallery that supports:
+
+- Thumbnail view.
+- Full-screen image preview.
+- Pinch-to-zoom.
+- Receipt download.
+- Filtering by category and date.
+- Navigation to linked expenses.
+
+Keep receipts private. Validate access before serving them.
+
+Consider refund amounts and original receipt references when checking duplicates.
+
+## 15. Settlements and payments
+
+Create a dedicated Settle Up module.
+
+Show:
+
+- Who owes whom.
+- Outstanding amount.
+- Simplified settlement recommendations.
+- Confirmed payments.
+- Pending payment confirmations.
+- Rejected payments.
+- Settlement history.
+
+Support:
+
+- Full settlement.
+- Partial settlement.
+- Cash settlement.
+- UPI settlement.
+- Bank transfer.
+- Other payment methods.
+
+Settlement record fields:
+
+- Trip.
+- Payer.
+- Recipient.
+- Amount.
+- Currency.
+- Payment method.
+- Payment date.
+- Optional transaction reference.
+- Optional payment screenshot.
+- Notes.
+- Status.
+- Confirmation information.
+
+Statuses:
+
+- Pending.
+- Confirmed.
+- Rejected.
+- Cancelled.
+- Reversed.
+
+Require recipient confirmation by default.
+
+Only confirmed settlements affect financial balances.
+
+Support an authorized admin-assisted confirmation workflow with an audit trail.
+
+Prevent the same settlement from being confirmed twice.
+
+### UPI payment integration
+
+Allow users to save their UPI ID.
+
+Provide a Pay via UPI button that attempts to open a compatible installed UPI application.
+
+Generate standard UPI payment URIs using the recipient's UPI ID, display name, amount, currency and transaction note.
+
+Example URI format:
+
+upi://pay?pa=recipient@upi&pn=Recipient&am=500.00&cu=INR&tn=GoaSplit%20settlement
+
+URL-encode all parameters.
+
+Support a generic UPI deep link and application-specific options only where supported.
+
+Provide a UPI QR code as a fallback.
+
+Also provide:
+
+- Copy UPI ID.
+- Copy amount.
+- Share payment request.
+- Upload payment screenshot.
+- Enter transaction reference.
+- Record payment manually.
+
+Do not assume a browser redirect or return from a UPI application means a successful payment.
+
+Without an authorized payment verification API, require manual recording and recipient confirmation.
+
+Never request or store UPI PINs, OTPs or banking credentials.
+
+The application must not hold or transfer funds itself.
+
+## 16. Group wallet and trip fund
+
+Implement an optional shared trip fund.
+
+Allow friends to contribute an advance amount before or during the trip.
+
+Example:
+
+Five friends contribute ₹5,000 each.
+
+Total pool: ₹25,000.
+
+Track:
+
+- Member contributions.
+- Fund custodian.
+- Available fund balance.
+- Expenses paid from the fund.
+- Additional contributions.
+- Withdrawals.
+- Refunds.
+- Remaining contribution ownership.
+
+Keep the trip fund as an accounting feature, not an actual stored-value wallet.
+
+Use a dedicated ledger account for the shared fund.
+
+Contributions are transfers, not expenses.
+
+Expenses paid using the fund must affect the expense ledger only once.
+
+Allocate consumption and remaining fund ownership accurately.
+
+Support configurable unused-fund refund distribution with final reconciliation.
+
+Prevent insufficient fund balances unless an explicitly recorded advance covers the shortfall.
+
+## 17. Refunds, deposits and reimbursements
+
+Support:
+
+- Hotel security deposits.
+- Rental vehicle deposits.
+- Refundable advances.
+- Merchant refunds.
+- Partial refunds.
+- Booking cancellations.
+- Member reimbursements.
+
+A refundable security deposit should be tracked separately from actual consumed expenses.
+
+When a merchant refund occurs, link it to the original expense and reverse the appropriate participant shares and payer contributions.
+
+When part of a deposit is forfeited, convert that portion into an expense.
+
+Validate that cumulative refunds do not exceed the original refundable amount.
+
+Prevent incorrect double counting of reimbursements and settlements.
+
+## 18. Budget management
+
+Allow users to define:
+
+- Overall trip budget.
+- Per-person budget.
+- Category budget.
+- Daily budget.
+- Personal budget.
+
+Show:
+
+- Planned amount.
+- Actual spent.
+- Remaining budget.
+- Percentage used.
+- Average daily spending.
+- Estimated total spending.
+- Estimated remaining trip cost.
+- Remaining daily spending allowance.
+
+Generate budget alerts when configurable thresholds are reached, such as 50%, 75%, 90% and 100%.
+
+Distinguish group spending from individual allocated spending.
+
+Exclude settlements and fund contributions from spending totals.
+
+Support changing budgets during the trip.
+
+## 19. Personal expense tracking
+
+Allow users to record private personal expenses.
+
+Examples:
+
+- Personal shopping.
+- Individual meals.
+- Gifts.
+- Personal transport.
+- Personal activities.
+
+Personal expenses must not create group debt or be visible to other members.
+
+Calculate:
+
+- My shared expense allocation.
+- My personal expenses.
+- My combined trip cost.
+
+Allow a user to convert an eligible personal expense into a shared expense after confirming the new payer and participant details.
+
+## 20. Expense list and search
+
+Create a transaction list grouped by date.
+
+Each transaction card should show:
+
+- Category icon.
+- Expense title.
+- Total amount.
+- Payer.
+- Expense date and time.
+- My share.
+- Whether I owe or receive money.
+- Receipt indicator.
+- Number of participants.
+- Relevant status.
+
+Implement filters for:
+
+- Date range.
+- Category.
+- Member.
+- Payer.
+- Payment method.
+- Minimum and maximum amount.
+- Expense type.
+- Receipt attached.
+- Shared or personal.
+- Draft or recorded.
+- Online or pending synchronization.
+
+Support search across merchant names, transaction titles, notes and permitted receipt text.
+
+Implement sorting, pagination and appropriate database indexes.
+
+## 21. Expense details screen
+
+Show:
+
+- Expense title.
+- Complete amount.
+- Merchant.
+- Category.
+- Payer contributions.
+- Split type.
+- Individual shares.
+- Transaction date and time.
+- Payment method.
+- Attached receipts.
+- Notes.
+- Comments.
+- Creation information.
+- Edit history.
+
+Available actions depend on permissions:
+
+- Edit.
+- Delete.
+- Duplicate.
+- Share summary.
+- View receipt.
+- Add comment.
+- Report incorrect expense.
+- View history.
+
+Do not expose private storage URLs.
+
+## 22. Analytics and reports
+
+Provide interactive analytics for:
+
+- Category-wise spending.
+- Daily spending.
+- Member-wise actual spending.
+- Member-wise contributions.
+- Payment-method breakdown.
+- Budget vs actual.
+- Shared vs personal expenses.
+- Highest expenses.
+- Average expense amount.
+- Daily spending average.
+- Outstanding balances.
+- Confirmed settlements.
+- Trip fund balance.
+- Refunds and deposits.
+
+Use donut charts, bar charts and line charts as appropriate.
+
+Support date and member filters.
+
+Provide export options:
+
+- CSV.
+- Excel-compatible CSV.
+- PDF.
+- JSON backup.
+- Printable summary.
+
+Reports should include trip details, expense history, payer contributions, individual shares, refunds, settlements and final outstanding balances.
+
+Allow authorized users to share a trip summary via WhatsApp or native sharing.
+
+Never include another member's private expenses in group reports.
+
+## 23. Notifications and reminders
+
+Implement in-app notifications for:
+
+- New expense involving the user.
+- Modified expense.
+- Deleted expense.
+- New trip invitation.
+- Payment request.
+- Payment confirmation.
+- Payment rejection.
+- Budget threshold reached.
+- New expense comment.
+- Upcoming trip.
+- Pending settlement.
+- End-of-trip reminder.
+
+Support unread notification counts and mark-as-read actions.
+
+Add optional web push notifications where supported and permitted.
+
+Allow users to configure notification preferences.
+
+Implement scheduled payment reminders with frequency limits.
+
+Do not send repeated or unnecessary reminders.
+
+## 24. Activity and audit history
+
+Create a trip activity timeline showing:
+
+- Member joined.
+- Expense created.
+- Expense edited.
+- Expense deleted.
+- Expense restored.
+- Receipt added.
+- Payment recorded.
+- Payment confirmed.
+- Budget changed.
+- Trip closed.
+
+Store:
+
+- Actor.
+- Action.
+- Affected resource.
+- Previous permitted values.
+- Updated permitted values.
+- Timestamp.
+
+Audit records must not be directly editable by normal users.
+
+Preserve historical financial information while protecting sensitive personal data.
+
+## 25. Offline functionality and PWA
+
+The application must be installable as a PWA on Android, iOS and compatible desktop browsers.
+
+Implement:
+
+- Web app manifest.
+- App icons.
+- Splash screen configuration.
+- Service worker.
+- Application shell caching.
+- Offline screen.
+- Installation guidance.
+- IndexedDB local storage.
+- Offline expense creation.
+- Offline drafts.
+- Pending receipt upload queue.
+- Automatic synchronization when internet access returns.
+- Manual retry.
+
+When offline:
+
+- Allow users to add expenses manually.
+- Allow users to capture receipts.
+- Store pending changes locally.
+- Show pending synchronization indicators.
+- Queue OCR processing until connectivity returns.
+
+Use client-generated UUIDs and idempotency keys.
+
+Ensure repeated requests cannot create duplicate expenses.
+
+Handle concurrent updates using version numbers or optimistic locking.
+
+Show conflicts to users instead of silently overwriting important financial changes.
+
+Separate local pending balances from confirmed synchronized balances.
+
+Clear sensitive local data on logout and isolate cached data by authenticated account.
+
+Do not rely exclusively on browser background synchronization because support varies across platforms.
+
+## 26. Currency and timezone
+
+Default currency: INR.
+
+Display Indian currency formatting using en-IN.
+
+Examples:
+
+- ₹500.
+- ₹1,250.50.
+- ₹1,25,000.
+
+Support additional trip currencies for future travel.
+
+Allow foreign-currency expenses with a manually entered or explicitly configured exchange rate.
+
+Store:
+
+- Original amount.
+- Original currency.
+- Exchange rate.
+- Converted amount.
+- Trip base currency.
+- Exchange-rate timestamp or source.
+
+Do not recalculate old expenses using new exchange rates without explicit authorization.
+
+Store timestamps in UTC and display them in the appropriate device or configured trip timezone.
+
+Use Asia/Kolkata as the default trip timezone.
+
+## 27. Trip completion and final summary
+
+Create an End Trip workflow.
+
+Before closing a trip, show:
+
+- Unsynchronized expenses.
+- Draft expenses.
+- Pending refund records.
+- Outstanding deposits.
+- Unconfirmed settlements.
+- Remaining trip fund.
+- Outstanding member balances.
+
+Warn users about unresolved items.
+
+Allow a trip to be completed while settlements remain outstanding, but clearly distinguish completed trips from financially settled trips.
+
+Generate a final trip summary showing:
+
+- Total trip duration.
+- Number of participants.
+- Total spending.
+- Total personal spending for the current user.
+- Average cost per person.
+- Average daily spending.
+- Category breakdown.
+- Highest expenditure.
+- Total member contributions.
+- Final member allocations.
+- Outstanding payments.
+- Confirmed settlements.
+- Remaining budget.
+- Fund refunds.
+
+Add optional fun trip statistics, such as:
+
+- Most generous payer.
+- Most frequently used category.
+- Most expensive day.
+- Number of receipts scanned.
+
+Do not label someone as the highest spender based only on the amount they paid for others.
+
+Allow report download and trip reopening.
+
+## 28. Database schema
+
+Design normalized database tables including:
+
+- users
+- trips
+- trip_members
+- trip_invitations
+- categories
+- expenses
+- expense_payers
+- expense_splits
+- expense_items
+- expense_item_members
+- receipts
+- ocr_scans
+- settlements
+- budgets
+- personal_expenses
+- trip_funds
+- fund_transactions
+- refunds
+- deposits
+- comments
+- activity_logs
+- notifications
+- recurring_expenses
+- expense_templates
+- exchange_rates
+- device_push_subscriptions
+- idempotency_keys
+
+Each relevant table should have:
+
+- Primary key.
+- Foreign keys.
+- Created timestamp.
+- Updated timestamp.
+- Appropriate indexes.
+- Appropriate uniqueness constraints.
+- Soft-delete support where required.
+
+Use a consistent financial ledger or clearly defined transactional accounting model.
+
+Avoid maintaining unrelated balance implementations that can diverge.
+
+Protect historical records from cascading destructive deletes.
+
+## 29. REST API requirements
+
+Create documented and authenticated REST endpoints for:
+
+### Authentication
+
+- POST /api/auth/register
+- POST /api/auth/login
+- POST /api/auth/logout
+- POST /api/auth/forgot-password
+- POST /api/auth/reset-password
+- GET /api/profile
+- PATCH /api/profile
+
+### Trips and members
+
+- GET /api/trips
+- POST /api/trips
+- GET /api/trips/{tripId}
+- PATCH /api/trips/{tripId}
+- DELETE /api/trips/{tripId}
+- GET /api/trips/{tripId}/dashboard
+- GET /api/trips/{tripId}/members
+- POST /api/trips/{tripId}/invitations
+- POST /api/trips/join
+- POST /api/trips/{tripId}/close
+- POST /api/trips/{tripId}/reopen
+
+### Expenses
+
+- GET /api/trips/{tripId}/expenses
+- POST /api/trips/{tripId}/expenses
+- GET /api/trips/{tripId}/expenses/{expenseId}
+- PATCH /api/trips/{tripId}/expenses/{expenseId}
+- DELETE /api/trips/{tripId}/expenses/{expenseId}
+- POST /api/trips/{tripId}/expenses/{expenseId}/restore
+- POST /api/trips/{tripId}/expenses/{expenseId}/duplicate
+- POST /api/trips/{tripId}/expenses/preview-split
+
+### OCR and receipts
+
+- POST /api/trips/{tripId}/receipts/scan
+- GET /api/trips/{tripId}/ocr/{scanId}
+- POST /api/trips/{tripId}/ocr/{scanId}/retry
+- GET /api/trips/{tripId}/receipts
+- GET /api/trips/{tripId}/receipts/{receiptId}
+- DELETE /api/trips/{tripId}/receipts/{receiptId}
+
+### Balances and settlements
+
+- GET /api/trips/{tripId}/balances
+- GET /api/trips/{tripId}/settlement-suggestions
+- GET /api/trips/{tripId}/settlements
+- POST /api/trips/{tripId}/settlements
+- POST /api/trips/{tripId}/settlements/{settlementId}/confirm
+- POST /api/trips/{tripId}/settlements/{settlementId}/reject
+- POST /api/trips/{tripId}/settlements/{settlementId}/reverse
+
+### Additional modules
+
+Implement complete REST APIs for budgets, categories, personal expenses, notifications, activity, reports, comments, recurring expenses, deposits, refunds, trip funds and offline synchronization.
+
+Provide consistent JSON response structures, validation errors and appropriate HTTP status codes.
+
+Generate OpenAPI documentation or a Postman collection.
+
+## 30. Security requirements
+
+Implement:
+
+- Secure authentication.
+- Password hashing.
+- CSRF protection where applicable.
+- CORS restrictions.
+- Server-side request validation.
+- Role-based authorization.
+- Trip-level data isolation.
+- Protection against insecure direct object references.
+- SQL injection prevention.
+- XSS prevention.
+- Login rate limiting.
+- OCR rate limiting.
+- Secure invitation tokens.
+- Secret management.
+- HTTPS.
+- Safe file upload validation.
+- File size restrictions.
+- Private receipt storage.
+- Safe logging.
+- Database transaction handling.
+- Secure session handling.
+- Protection against duplicate financial requests.
+
+Validate file MIME types and actual file contents.
+
+Never allow uploaded executable files.
+
+Do not expose environment secrets to the frontend.
+
+Do not access payment applications or send notifications without the appropriate user action or permission.
+
+Protect reports and CSV exports against spreadsheet formula injection.
+
+## 31. Required application screens
+
+Implement all screens below:
+
+1. Splash screen.
+2. Login.
+3. Registration.
+4. Forgot password.
+5. Reset password.
+6. Trip selection.
+7. Create trip.
+8. Join trip.
+9. Trip dashboard.
+10. Group members.
+11. Member details.
+12. Invite members.
+13. Expense list.
+14. Add expense.
+15. Edit expense.
+16. Expense details.
+17. Receipt scanner.
+18. OCR processing.
+19. Receipt review.
+20. Split selection.
+21. Equal split.
+22. Exact split.
+23. Percentage split.
+24. Shares split.
+25. Itemized split.
+26. Multiple payer selection.
+27. Balances.
+28. Simplified debts.
+29. Settle up.
+30. Payment confirmation.
+31. Settlement history.
+32. Receipt gallery.
+33. Budget dashboard.
+34. Budget settings.
+35. Personal expenses.
+36. Shared trip fund.
+37. Fund contributions.
+38. Refunds and deposits.
+39. Analytics.
+40. Reports.
+41. Notifications.
+42. Activity timeline.
+43. Profile.
+44. Settings.
+45. Category management.
+46. Trip completion summary.
+47. Offline and synchronization status.
+48. Archived trips.
+
+Reuse screens and components where appropriate instead of duplicating UI logic.
+
+## 32. Testing requirements
+
+Implement backend unit tests, API feature tests, frontend calculation tests and end-to-end tests.
+
+Test:
+
+- Equal splits.
+- Unequal splits.
+- Percentage splits.
+- Ratio splits.
+- Item-wise splits.
+- Excluded members.
+- Multiple payers.
+- Payer not included in split.
+- ₹100 split among three users.
+- Invalid split totals.
+- Invalid payer totals.
+- Decimal precision.
+- Zero and negative amount validation.
+- Large amounts.
+- Expense editing.
+- Expense deletion.
+- Expense restoration.
+- Partial settlements.
+- Full settlements.
+- Duplicate settlement confirmation.
+- Settlement reversal.
+- Merchant refunds.
+- Security deposit returns.
+- Shared fund accounting.
+- Debt simplification.
+- Currency conversion.
+- Budget calculations.
+- Cross-trip access restrictions.
+- Private expense authorization.
+- OCR success and failure.
+- OCR incorrect total detection.
+- OCR timeout and rate limit errors.
+- Duplicate receipt scanning.
+- Offline expense creation.
+- Synchronization retries.
+- Concurrent updates.
+- Duplicate API requests.
+- Date and timezone handling.
+- PDF and CSV export.
+
+Mock the external OCR API for automated tests.
+
+Provide an optional integration test using a user-configured OCR.space API key.
+
+Verify financial invariants after every supported ledger operation.
+
+## 33. Demo and seed data
+
+Create development-only seed data for a sample trip:
+
+Trip name: Goa Trip 2026.
+
+Currency: INR.
+
+Members: Five sample friends.
+
+Trip budget: ₹50,000.
+
+Sample expenses:
+
+- Hotel booking: ₹12,000.
+- Fuel: ₹3,000.
+- Restaurant: ₹2,500.
+- Bike rental: ₹2,000.
+- Water sports: ₹5,000.
+- Snacks: ₹750.
+- Parking: ₹200.
+- Club entry: ₹4,000.
+- Refundable bike deposit: ₹2,000.
+
+Include examples of:
+
+- Equal splits.
+- Unequal splits.
+- Multiple payers.
+- Members excluded from selected expenses.
+- Partial settlements.
+- Personal expenses.
+- Trip fund contributions.
+- Pending receipt scans.
+
+Seeded data must not appear in production automatically.
+
+## 34. Deployment requirements
+
+Provide:
+
+- .env.example.
+- Database migrations.
+- Seeders.
+- Dependency installation commands.
+- Frontend build commands.
+- Backend setup commands.
+- Queue worker configuration.
+- Scheduler configuration.
+- Production environment configuration.
+- Nginx sample configuration.
+- HTTPS setup instructions.
+- File storage configuration.
+- Database backup instructions.
+- Deployment checklist.
+- Troubleshooting guide.
+
+Keep hosting requirements affordable and suitable for a small private group.
+
+Do not introduce paid third-party services unless required and documented.
+
+Provide fallbacks for optional integrations that are not configured.
+
+## 35. Implementation priority
+
+Implement the project in the following phases.
+
+### Phase 1: Foundation
+
+- Project setup.
+- Authentication.
+- Trip management.
+- Member invitations.
+- Design system.
+- Database architecture.
+
+### Phase 2: Core financial functionality
+
+- Expense management.
+- All split methods.
+- Multiple payers.
+- Financial calculations.
+- Member balances.
+- Debt simplification.
+
+### Phase 3: Receipt OCR
+
+- Camera capture.
+- Image upload.
+- OCR.space integration.
+- Receipt parser.
+- Expense auto-population.
+- Receipt gallery.
+- Duplicate detection.
+
+### Phase 4: Settlements
+
+- Settlement recommendations.
+- Partial and full payments.
+- UPI deep links.
+- QR codes.
+- Payment confirmation.
+
+### Phase 5: Advanced travel features
+
+- Budgets.
+- Personal expenses.
+- Shared trip fund.
+- Refunds.
+- Deposits.
+- Analytics.
+- Reports.
+
+### Phase 6: Offline and communication
+
+- PWA.
+- Offline expense entry.
+- Synchronization.
+- Notifications.
+- Activity history.
+- Reminders.
+
+### Phase 7: Quality and deployment
+
+- Complete testing.
+- Security review.
+- Mobile responsiveness.
+- Performance improvements.
+- Production build.
+- Documentation.
+- Deployment preparation.
+
+## 36. Final acceptance criteria
+
+The project is complete only when:
+
+- Users can create accounts and join trips.
+- Multiple friends can use the same trip simultaneously.
+- Users can record expenses manually.
+- Users can capture or upload receipts.
+- OCR.space extracts receipt text successfully when configured.
+- The final receipt amount is automatically populated when identifiable.
+- Users can correct extracted amounts.
+- All expense split methods work correctly.
+- Multiple payers are supported.
+- Member balances remain financially accurate.
+- Debt simplification preserves net balances.
+- Users can record and confirm settlements.
+- UPI payment initiation and fallback options work where supported.
+- Personal expenses remain private.
+- Budgets and reports use actual financial records.
+- Offline expenses synchronize without duplication.
+- The application works on mobile and desktop.
+- All required navigation and buttons function.
+- All security checks and financial tests pass.
+- The project can be deployed using the provided documentation.
+
+After implementation, provide a summary of completed functionality, architecture, database structure, tests, setup instructions, required external credentials and any remaining limitations.
+
+Do not declare an unfinished feature complete.
+
+Start by inspecting the repository, preparing the implementation plan and then implementing the application phase by phase. Continue until all required functionality is implemented and verified.

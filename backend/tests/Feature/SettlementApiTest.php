@@ -119,4 +119,50 @@ class SettlementApiTest extends TestCase
             ])
             ->assertUnprocessable();
     }
+
+    public function test_split_equally_includes_newly_added_guest_members_in_past_equal_expenses(): void
+    {
+        $owner = \App\Models\User::factory()->create();
+        $tripResponse = $this->actingAs($owner)->postJson('/api/v1/trips', [
+            'name' => 'Goa',
+            'destination' => 'North Goa',
+            'start_date' => '2026-12-29',
+            'end_date' => '2026-12-31',
+            'currency' => 'INR',
+        ])->assertCreated();
+
+        $tripId = $tripResponse->json('data.id');
+        $ownerMemberId = $tripResponse->json('data.members.0.id');
+
+        $this->actingAs($owner)->postJson('/api/v1/trips/'.$tripId.'/expenses', [
+            'title' => 'Petrol',
+            'amount_minor' => 700000,
+            'currency' => 'INR',
+            'transaction_date' => '2026-12-29',
+            'split_method' => 'equal',
+            'payers' => [['payer_type' => 'member', 'member_id' => $ownerMemberId, 'amount_minor' => 700000]],
+            'participants' => [['member_id' => $ownerMemberId]],
+        ])->assertCreated();
+
+        $guest = $this->actingAs($owner)->postJson('/api/v1/trips/'.$tripId.'/members', [
+            'display_name' => 'Sagar',
+        ])->assertCreated();
+        $guestMemberId = $guest->json('data.id');
+
+        $before = $this->actingAs($owner)
+            ->getJson('/api/v1/trips/'.$tripId.'/balances')
+            ->assertOk();
+        $before->assertJsonPath('balances.totals.unsplit_equal_expenses_count', 1);
+        $this->assertCount(0, $before->json('balances.suggestions'));
+
+        $after = $this->actingAs($owner)
+            ->postJson('/api/v1/trips/'.$tripId.'/balances/split-equally')
+            ->assertOk();
+
+        $after->assertJsonPath('updated_count', 1)
+            ->assertJsonPath('balances.totals.unsplit_equal_expenses_count', 0)
+            ->assertJsonPath('balances.suggestions.0.from_member_id', $guestMemberId)
+            ->assertJsonPath('balances.suggestions.0.to_member_id', $ownerMemberId)
+            ->assertJsonPath('balances.suggestions.0.amount_minor', 350000);
+    }
 }

@@ -1,306 +1,375 @@
-import React, {useState} from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { ArrowLeft, Plus, RotateCcw, ShieldAlert } from 'lucide-react-native';
+import React, { useMemo, useState } from 'react';
+import { View } from 'react-native';
+
+import { api } from '../../api/endpoints';
+import { queryKeys } from '../../api/queryKeys';
+import type { Deposit } from '../../api/types';
 import {
-  Alert,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  Pressable,
-  RefreshControl,
-  ScrollView,
-  StyleSheet,
-  View,
-} from 'react-native';
-import {SafeAreaView} from 'react-native-safe-area-context';
-import {NativeStackScreenProps} from '@react-navigation/native-stack';
-import {useQueryClient} from '@tanstack/react-query';
-import {
-  ArrowLeft,
-  CornerDownLeft,
-  Plus,
-  ShieldCheck,
-  X,
-} from 'lucide-react-native';
-import {DepositApi} from '../../api';
-import {errorMessage} from '../../api/client';
-import {Deposit} from '../../api/types';
-import {AppStackParamList} from '../../navigation/types';
-import {useTrip} from '../../store/TripContext';
-import {useToast} from '../../store/ToastContext';
-import {useCategories, useCurrentMember, useDeposits, useMembers} from '../../hooks/queries';
-import {useTheme, fonts, radius} from '../../theme';
-import {
+  AmountInput,
+  AppText,
   Badge,
+  BottomSheet,
   Button,
   Card,
-  Chip,
+  DateField,
   EmptyState,
+  ErrorState,
   IconButton,
   Input,
-  SectionHeader,
-  Skeleton,
-  Txt,
+  LoadingView,
+  Screen,
+  SelectField,
+  type SelectOption,
 } from '../../components/ui';
-import {AmountField, DateField, FormField, SelectField} from '../../components/forms';
-import {formatMoney} from '../../utils/money';
-import {todayISO} from '../../utils/dates';
+import { formatDisplayDate, todayIso } from '../../lib/date';
+import { errorMessage } from '../../lib/format';
+import { formatMinor, parseAmountToMinor } from '../../lib/money';
+import { useToast } from '../../providers/ToastProvider';
+import { useTrips } from '../../providers/TripProvider';
+import { useTheme } from '../../theme/ThemeProvider';
+import type { AppScreenProps } from '../../navigation/types';
 
-const statusTone: Record<string, 'success' | 'warning' | 'danger' | 'neutral' | 'primary'> = {
-  held: 'primary',
-  partially_returned: 'warning',
-  returned: 'success',
-  partially_forfeited: 'warning',
-  forfeited: 'danger',
-};
-
-export function DepositsScreen({navigation}: NativeStackScreenProps<AppStackParamList, 'Deposits'>) {
-  const {trip} = useTrip();
-  const {colors} = useTheme();
-  const deposits = useDeposits();
-  const members = useMembers();
-  const categories = useCategories();
-  const me = useCurrentMember();
-  const {showToast} = useToast();
+export function DepositsScreen({
+  navigation,
+  route,
+}: AppScreenProps<'Deposits'>) {
+  const theme = useTheme();
+  const toast = useToast();
   const queryClient = useQueryClient();
+  const { tripId } = route.params;
+  const { trips } = useTrips();
+  const trip = trips.find(t => t.id === tripId);
   const currency = trip?.currency ?? 'INR';
-  const [creating, setCreating] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
+
+  const [createOpen, setCreateOpen] = useState(false);
   const [title, setTitle] = useState('');
   const [amount, setAmount] = useState('');
-  const [paidBy, setPaidBy] = useState<number | undefined>(me?.id);
-  const [date, setDate] = useState(todayISO());
+  const [paidBy, setPaidBy] = useState<number | null>(null);
+  const [depositDate, setDepositDate] = useState(todayIso());
   const [notes, setNotes] = useState('');
-  const [returning, setReturning] = useState<Deposit | null>(null);
-  const [returnAmount, setReturnAmount] = useState('');
-  const [returnDate, setReturnDate] = useState(todayISO());
-  const [returningSaving, setReturningSaving] = useState(false);
 
-  const refresh = async () => {
-    setRefreshing(true);
-    await deposits.refetch();
-    setRefreshing(false);
+  const [actionTarget, setActionTarget] = useState<{
+    deposit: Deposit;
+    kind: 'return' | 'forfeit';
+  } | null>(null);
+  const [actionAmount, setActionAmount] = useState('');
+  const [actionReason, setActionReason] = useState('');
+
+  const depositsQuery = useQuery({
+    queryKey: ['deposits', tripId],
+    queryFn: () => api.deposits.list(tripId, { per_page: 50 }),
+  });
+
+  const membersQuery = useQuery({
+    queryKey: queryKeys.members(tripId),
+    queryFn: () => api.members.list(tripId),
+  });
+
+  const members = useMemo(
+    () => (membersQuery.data ?? []).filter(m => m.status === 'active'),
+    [membersQuery.data],
+  );
+  const memberOptions: SelectOption<number>[] = members.map(m => ({
+    value: m.id,
+    label: m.display_name,
+  }));
+
+  const invalidate = () => {
+    queryClient.invalidateQueries({ queryKey: ['deposits', tripId] });
+    queryClient.invalidateQueries({ queryKey: queryKeys.balances(tripId) });
+    queryClient.invalidateQueries({ queryKey: ['expenses', tripId] });
+    queryClient.invalidateQueries({ queryKey: queryKeys.dashboard(tripId) });
   };
 
-  const create = async () => {
-    if (!title.trim()) {
-      showToast('Give the deposit a name', 'error');
-      return;
-    }
-    if (!amount || Number(amount) <= 0) {
-      showToast('Enter a deposit amount', 'error');
-      return;
-    }
-    if (!paidBy) {
-      showToast('Choose who paid the deposit', 'error');
-      return;
-    }
-    setSaving(true);
-    try {
-      await DepositApi.create(trip?.id as number, {
+  const createMutation = useMutation({
+    mutationFn: () => {
+      const minor = parseAmountToMinor(amount, currency);
+      if (title.trim().length < 2 || !minor || minor <= 0 || !paidBy) {
+        throw new Error('Enter title, payer and deposit amount.');
+      }
+      return api.deposits.create(tripId, {
         title: title.trim(),
-        amount_minor: Math.round(Number(amount) * 100),
+        amount_minor: minor,
+        currency,
         paid_by_member_id: paidBy,
-        deposit_date: date,
-        notes: notes || undefined,
+        deposit_date: depositDate,
+        notes: notes.trim() || null,
       });
-      queryClient.invalidateQueries({queryKey: ['deposits', trip?.id]});
-      queryClient.invalidateQueries({queryKey: ['balances', trip?.id]});
-      setCreating(false);
+    },
+    onSuccess: () => {
+      invalidate();
+      setCreateOpen(false);
       setTitle('');
       setAmount('');
       setNotes('');
-      showToast('Deposit tracked');
-    } catch (error) {
-      showToast(errorMessage(error), 'error');
-    } finally {
-      setSaving(false);
-    }
-  };
+      toast.show('Security deposit recorded', 'success');
+    },
+    onError: err => toast.show(errorMessage(err), 'error'),
+  });
 
-  const openReturn = (deposit: Deposit) => {
-    setReturning(deposit);
-    setReturnAmount(String(deposit.held_amount_minor / 100));
-    setReturnDate(todayISO());
-  };
-
-  const submitReturn = async () => {
-    if (!returning) {
-      return;
-    }
-    const minor = Math.round(Number(returnAmount) * 100);
-    if (!minor || minor <= 0) {
-      showToast('Enter the returned amount', 'error');
-      return;
-    }
-    setReturningSaving(true);
-    try {
-      await DepositApi.recordReturn(trip?.id as number, returning.id, {
+  const resolveMutation = useMutation({
+    mutationFn: () => {
+      if (!actionTarget) {
+        throw new Error('No deposit selected');
+      }
+      const minor = parseAmountToMinor(actionAmount, currency);
+      if (!minor || minor <= 0) {
+        throw new Error('Enter a valid amount.');
+      }
+      if (actionTarget.kind === 'return') {
+        return api.deposits.recordReturn(tripId, actionTarget.deposit.id, {
+          amount_minor: minor,
+          refund_date: todayIso(),
+          reason: actionReason.trim() || null,
+        });
+      }
+      return api.deposits.forfeit(tripId, actionTarget.deposit.id, {
         amount_minor: minor,
-        refund_date: returnDate,
+        transaction_date: todayIso(),
+        notes: actionReason.trim() || null,
       });
-      queryClient.invalidateQueries({queryKey: ['deposits', trip?.id]});
-      queryClient.invalidateQueries({queryKey: ['balances', trip?.id]});
-      setReturning(null);
-      showToast('Return recorded');
-    } catch (error) {
-      showToast(errorMessage(error), 'error');
-    } finally {
-      setReturningSaving(false);
-    }
-  };
+    },
+    onSuccess: () => {
+      invalidate();
+      setActionTarget(null);
+      setActionAmount('');
+      setActionReason('');
+      toast.show('Deposit updated', 'success');
+    },
+    onError: err => toast.show(errorMessage(err), 'error'),
+  });
 
-  const forfeit = (deposit: Deposit) => {
-    Alert.alert('Record forfeit?', 'This records the held amount as an expense for the group.', [
-      {text: 'Cancel', style: 'cancel'},
-      {
-        text: 'Forfeit full amount',
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            await DepositApi.forfeit(trip?.id as number, deposit.id, {
-              amount_minor: deposit.held_amount_minor,
-              category_id: categories.data?.[0]?.id,
-              transaction_date: todayISO(),
-              notes: `${deposit.title} forfeited`,
-            });
-            queryClient.invalidateQueries({queryKey: ['deposits', trip?.id]});
-            queryClient.invalidateQueries({queryKey: ['expenses', trip?.id]});
-            queryClient.invalidateQueries({queryKey: ['balances', trip?.id]});
-          } catch (error) {
-            showToast(errorMessage(error), 'error');
-          }
-        },
-      },
-    ]);
-  };
+  const deposits = depositsQuery.data?.data ?? [];
 
   return (
-    <SafeAreaView style={{flex: 1, backgroundColor: colors.bg}} edges={['top', 'bottom']}>
-      <View style={styles.header}>
-        <IconButton onPress={() => navigation.goBack()}>
-          <ArrowLeft size={20} color={colors.text} />
-        </IconButton>
-        <Txt variant="h2" style={{flex: 1, marginLeft: 8}}>Deposits</Txt>
-        <IconButton onPress={() => setCreating(true)} style={{backgroundColor: colors.primary}}>
-          <Plus size={18} color="#FFFFFF" />
-        </IconButton>
+    <Screen
+      scroll
+      refreshing={depositsQuery.isRefetching}
+      onRefresh={() => depositsQuery.refetch()}
+    >
+      <View
+        style={{
+          alignItems: 'center',
+          flexDirection: 'row',
+          gap: theme.spacing.md,
+          marginBottom: theme.spacing.lg,
+        }}
+      >
+        <IconButton
+          accessibilityLabel="Go back"
+          icon={ArrowLeft}
+          onPress={() => navigation.goBack()}
+          variant="surface"
+        />
+        <View style={{ flex: 1 }}>
+          <AppText variant="title">Deposits</AppText>
+          <AppText variant="small" color={theme.colors.textMuted}>
+            Refundable advances tracked separately from spend
+          </AppText>
+        </View>
+        <IconButton
+          accessibilityLabel="Add deposit"
+          icon={Plus}
+          variant="primary"
+          onPress={() => {
+            if (!paidBy && members[0]) {
+              setPaidBy(members[0].id);
+            }
+            setCreateOpen(true);
+          }}
+        />
       </View>
 
-      <ScrollView
-        contentContainerStyle={{padding: 16, paddingBottom: 50}}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={colors.primary} />}>
-        <Card style={{backgroundColor: colors.primarySoft}}>
-          <View style={{flexDirection: 'row', alignItems: 'center'}}>
-            <ShieldCheck size={22} color={colors.primary} />
-            <Txt variant="small" color={colors.textSoft} style={{flex: 1, marginLeft: 10, lineHeight: 18}}>
-              Track hotel and activity holds so refundable money never gets lost in the ledger.
-            </Txt>
-          </View>
-        </Card>
-
-        <SectionHeader title="All deposits" subtitle={`${deposits.data?.length ?? 0} tracked`} />
-        {deposits.isLoading && !deposits.data ? (
-          <Skeleton height={100} />
-        ) : !deposits.data || deposits.data.length === 0 ? (
-          <EmptyState
-            icon={ShieldCheck}
-            title="No deposits yet"
-            description="Add a hotel security deposit or activity hold to track its return."
-            action={<Button title="Add deposit" onPress={() => setCreating(true)} />}
-          />
-        ) : (
-          deposits.data.map(deposit => (
-            <Card key={deposit.id} style={{marginBottom: 10}}>
-              <View style={{flexDirection: 'row', justifyContent: 'space-between'}}>
-                <View style={{flex: 1, marginRight: 10}}>
-                  <Txt variant="small" style={{fontFamily: fonts.medium}}>{deposit.title}</Txt>
-                  <Txt variant="caption" color={colors.muted} style={{marginTop: 2}}>
-                    {deposit.paid_by?.display_name ?? 'Member'} · {new Date(deposit.deposit_date).toLocaleDateString()}
-                  </Txt>
-                </View>
-                <Badge label={deposit.status.replace(/_/g, ' ')} tone={statusTone[deposit.status] ?? 'neutral'} />
+      {depositsQuery.isPending ? (
+        <LoadingView message="Loading deposits..." />
+      ) : depositsQuery.isError ? (
+        <ErrorState
+          error={depositsQuery.error}
+          onRetry={() => depositsQuery.refetch()}
+        />
+      ) : deposits.length === 0 ? (
+        <EmptyState
+          icon={ShieldAlert}
+          title="No deposits recorded"
+          description="Track hotel or scooter security deposits separately until returned or forfeited."
+          actionLabel="Record deposit"
+          onAction={() => {
+            if (!paidBy && members[0]) {
+              setPaidBy(members[0].id);
+            }
+            setCreateOpen(true);
+          }}
+        />
+      ) : (
+        <View style={{ gap: theme.spacing.md }}>
+          {deposits.map(dep => (
+            <Card key={dep.id} style={{ gap: theme.spacing.xs }}>
+              <View
+                style={{
+                  alignItems: 'center',
+                  flexDirection: 'row',
+                  justifyContent: 'space-between',
+                }}
+              >
+                <AppText variant="bodyStrong" style={{ flex: 1 }}>
+                  {dep.title}
+                </AppText>
+                <AppText variant="subheading">
+                  {formatMinor(dep.amount_minor, dep.currency)}
+                </AppText>
               </View>
-              <View style={{flexDirection: 'row', marginTop: 12}}>
-                <View style={{flex: 1}}>
-                  <Txt variant="caption" color={colors.muted}>Amount</Txt>
-                  <Txt variant="small" style={{fontFamily: fonts.medium, marginTop: 1}}>{formatMoney(deposit.amount_minor, deposit.currency)}</Txt>
-                </View>
-                <View style={{flex: 1}}>
-                  <Txt variant="caption" color={colors.muted}>Returned</Txt>
-                  <Txt variant="small" color={colors.success} style={{fontFamily: fonts.medium, marginTop: 1}}>{formatMoney(deposit.returned_amount_minor, deposit.currency)}</Txt>
-                </View>
-                <View style={{flex: 1}}>
-                  <Txt variant="caption" color={colors.muted}>Held</Txt>
-                  <Txt variant="small" color={colors.warning} style={{fontFamily: fonts.medium, marginTop: 1}}>{formatMoney(deposit.held_amount_minor, deposit.currency)}</Txt>
-                </View>
+              <View
+                style={{
+                  alignItems: 'center',
+                  flexDirection: 'row',
+                  justifyContent: 'space-between',
+                }}
+              >
+                <AppText variant="caption" color={theme.colors.textMuted}>
+                  Paid by {dep.paid_by?.display_name ?? 'Member'} ·{' '}
+                  {formatDisplayDate(dep.deposit_date)}
+                </AppText>
+                <Badge
+                  label={dep.status}
+                  tone={
+                    dep.status === 'returned'
+                      ? 'success'
+                      : dep.status === 'forfeited'
+                        ? 'danger'
+                        : 'warning'
+                  }
+                />
               </View>
-              {deposit.held_amount_minor > 0 ? (
-                <View style={{flexDirection: 'row', gap: 8, marginTop: 12}}>
-                  <Button title="Record return" size="sm" variant="soft" icon={CornerDownLeft} onPress={() => openReturn(deposit)} style={{flex: 1}} />
+              <AppText variant="caption" color={theme.colors.textMuted}>
+                Held: {formatMinor(dep.held_amount_minor, dep.currency)} ·
+                Returned: {formatMinor(dep.returned_amount_minor, dep.currency)}{' '}
+                · Forfeited:{' '}
+                {formatMinor(dep.forfeited_amount_minor, dep.currency)}
+              </AppText>
+              {dep.held_amount_minor > 0 ? (
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    gap: theme.spacing.xs,
+                    marginTop: theme.spacing.xs,
+                  }}
+                >
                   <Button
-                    title="Forfeit"
+                    icon={RotateCcw}
+                    label="Record return"
+                    size="sm"
+                    variant="soft"
+                    onPress={() => {
+                      setActionTarget({ deposit: dep, kind: 'return' });
+                      setActionAmount(String(dep.held_amount_minor / 100));
+                    }}
+                    style={{ flex: 1 }}
+                  />
+                  <Button
+                    label="Forfeit to expense"
                     size="sm"
                     variant="outline"
-                    onPress={() => forfeit(deposit)}
-                    style={{flex: 1}}
+                    onPress={() => {
+                      setActionTarget({ deposit: dep, kind: 'forfeit' });
+                      setActionAmount(String(dep.held_amount_minor / 100));
+                    }}
+                    style={{ flex: 1 }}
                   />
                 </View>
               ) : null}
             </Card>
-          ))
-        )}
-      </ScrollView>
+          ))}
+        </View>
+      )}
 
-      <Modal visible={creating} transparent animationType="slide" onRequestClose={() => setCreating(false)}>
-        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{flex: 1, justifyContent: 'flex-end'}}>
-          <Pressable style={{flex: 1, backgroundColor: 'rgba(0,0,0,0.35)'}} onPress={() => setCreating(false)} />
-          <View style={[styles.sheet, {backgroundColor: colors.surface}]}>
-            <View style={{flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center'}}>
-              <Txt variant="h3">New deposit</Txt>
-              <IconButton onPress={() => setCreating(false)}>
-                <X size={18} color={colors.text} />
-              </IconButton>
-            </View>
-            <View style={{marginTop: 14}}>
-              <Input label="Title" placeholder="Hotel security deposit" value={title} onChangeText={setTitle} />
-              <AmountField label="Amount" value={amount} onChange={setAmount} currency={currency} />
-              <FormField label="Paid by">
-                <SelectField options={(members.data ?? []).map(member => ({value: member.id, label: member.display_name}))} value={paidBy} onChange={setPaidBy} />
-              </FormField>
-              <DateField label="Deposit date" value={date} onChange={setDate} />
-              <Input label="Notes (optional)" placeholder="Anything worth remembering" value={notes} onChangeText={setNotes} multiline />
-            </View>
-            <Button title="Track deposit" onPress={create} loading={saving} style={{marginTop: 14}} />
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
+      <BottomSheet
+        visible={createOpen}
+        onClose={() => setCreateOpen(false)}
+        title="Record security deposit"
+      >
+        <View style={{ gap: theme.spacing.md }}>
+          <Input
+            label="Title"
+            placeholder="Scooter security deposit"
+            value={title}
+            onChangeText={setTitle}
+            required
+          />
+          <AmountInput
+            label="Amount"
+            currency={currency}
+            value={amount}
+            onChangeText={setAmount}
+            required
+          />
+          <SelectField
+            label="Paid by"
+            options={memberOptions}
+            value={paidBy}
+            onChange={setPaidBy}
+            sheetTitle="Who paid the deposit?"
+          />
+          <DateField
+            label="Date"
+            value={depositDate}
+            onChange={setDepositDate}
+            required
+          />
+          <Input
+            label="Notes (optional)"
+            value={notes}
+            onChangeText={setNotes}
+          />
+          <Button
+            label="Save deposit"
+            loading={createMutation.isPending}
+            onPress={() => createMutation.mutate()}
+            fullWidth
+          />
+        </View>
+      </BottomSheet>
 
-      <Modal visible={returning !== null} transparent animationType="slide" onRequestClose={() => setReturning(null)}>
-        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{flex: 1, justifyContent: 'flex-end'}}>
-          <Pressable style={{flex: 1, backgroundColor: 'rgba(0,0,0,0.35)'}} onPress={() => setReturning(null)} />
-          <View style={[styles.sheet, {backgroundColor: colors.surface}]}>
-            <View style={{flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center'}}>
-              <Txt variant="h3">Record return</Txt>
-              <IconButton onPress={() => setReturning(null)}>
-                <X size={18} color={colors.text} />
-              </IconButton>
-            </View>
-            <Txt variant="caption" color={colors.muted} style={{marginTop: 4}}>
-              {returning?.title} · {formatMoney(returning?.held_amount_minor ?? 0, currency)} still held
-            </Txt>
-            <View style={{marginTop: 14}}>
-              <AmountField label="Returned amount" value={returnAmount} onChange={setReturnAmount} currency={currency} />
-              <DateField label="Return date" value={returnDate} onChange={setReturnDate} />
-            </View>
-            <Button title="Record return" onPress={submitReturn} loading={returningSaving} style={{marginTop: 14}} />
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
-    </SafeAreaView>
+      <BottomSheet
+        visible={actionTarget !== null}
+        onClose={() => setActionTarget(null)}
+        title={
+          actionTarget?.kind === 'return'
+            ? 'Record deposit return'
+            : 'Forfeit deposit as expense'
+        }
+      >
+        <View style={{ gap: theme.spacing.md }}>
+          <AmountInput
+            label="Amount"
+            currency={currency}
+            value={actionAmount}
+            onChangeText={setActionAmount}
+            required
+          />
+          <Input
+            label="Reason / notes"
+            placeholder={
+              actionTarget?.kind === 'return'
+                ? 'Returned in full at checkout'
+                : 'Damage / cleaning deduction'
+            }
+            value={actionReason}
+            onChangeText={setActionReason}
+          />
+          <Button
+            label={
+              actionTarget?.kind === 'return'
+                ? 'Confirm return'
+                : 'Convert to expense'
+            }
+            loading={resolveMutation.isPending}
+            onPress={() => resolveMutation.mutate()}
+            fullWidth
+          />
+        </View>
+      </BottomSheet>
+    </Screen>
   );
 }
-
-const styles = StyleSheet.create({
-  header: {flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: 8, paddingBottom: 8},
-  sheet: {borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, paddingBottom: 34},
-});
