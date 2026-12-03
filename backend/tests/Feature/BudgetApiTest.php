@@ -121,4 +121,44 @@ class BudgetApiTest extends TestCase
             ])
             ->assertForbidden();
     }
+
+    public function test_budget_summary_computes_exact_integer_days_in_non_utc_timezone(): void
+    {
+        [$trip, $members, $users] = $this->makeTripWithMembers();
+        [$owner, $friend] = $users;
+        [$ownerMember, $friendMember] = $members;
+
+        $trip->update([
+            'timezone' => 'Asia/Kolkata',
+            'start_date' => now('Asia/Kolkata')->subDay()->toDateString(),
+            'end_date' => now('Asia/Kolkata')->addDays(4)->toDateString(),
+            'planned_budget_minor' => 5000000,
+        ]);
+
+        $this->actingAs($owner)
+            ->postJson('/api/v1/trips/'.$trip->id.'/expenses', [
+                'title' => 'Villa Booking',
+                'amount_minor' => 2945000,
+                'transaction_date' => now('Asia/Kolkata')->toDateString(),
+                'split_method' => 'equal',
+                'participants' => [
+                    ['member_id' => $ownerMember->id],
+                    ['member_id' => $friendMember->id],
+                ],
+                'payers' => [['member_id' => $ownerMember->id, 'amount_minor' => 2945000]],
+            ])
+            ->assertCreated();
+
+        $summary = $this->actingAs($owner)
+            ->getJson('/api/v1/trips/'.$trip->id.'/budgets')
+            ->assertOk()
+            ->json('summary');
+
+        $this->assertSame(6, $summary['days']);
+        $this->assertSame(2, $summary['elapsed_days']);
+        $this->assertSame(4, $summary['remaining_days']);
+        $this->assertSame(1472500, $summary['average_daily_spend_minor']);
+        $this->assertSame(5890000, $summary['estimated_remaining_cost_minor']);
+        $this->assertSame(513750, $summary['remaining_daily_allowance_minor']);
+    }
 }

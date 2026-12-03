@@ -25,11 +25,12 @@ use App\Http\Controllers\Api\SavedSplitGroupController;
 use App\Http\Controllers\Api\SettlementController;
 use App\Http\Controllers\Api\SyncController;
 use App\Http\Controllers\Api\TripController;
+use App\Http\Controllers\Api\TripTrackingController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->middleware('throttle:api')->group(function () {
     Route::get('/', fn () => response()->json([
-        'name' => 'GoaSplit API',
+        'name' => 'Tracker API',
         'version' => '1.0.0',
         'currency' => config('goasplit.defaults.currency'),
         'timezone' => config('goasplit.defaults.timezone'),
@@ -178,5 +179,20 @@ Route::prefix('v1')->middleware('throttle:api')->group(function () {
 
         Route::get('exchange-rates', [ExchangeRateController::class, 'index']);
         Route::get('sync/pull', [SyncController::class, 'pull']);
+
+        Route::get('location-alerts/incoming', [TripTrackingController::class, 'incomingAlerts']);
+        Route::get('trips/{trip}/journeys', [TripTrackingController::class, 'journeys']);
+        Route::post('trips/{trip}/journeys', [TripTrackingController::class, 'storeJourney']);
+        Route::delete('trips/{trip}/journeys/{journey}', [TripTrackingController::class, 'destroyJourney']);
+        Route::get('trips/{trip}/locations', [TripTrackingController::class, 'locations']);
+        Route::post('trips/{trip}/locations/me', [TripTrackingController::class, 'updateMyLocation']);
+        Route::get('trips/{trip}/geofences', [TripTrackingController::class, 'geofences']);
+        Route::post('trips/{trip}/geofences', [TripTrackingController::class, 'storeGeofence']);
+        Route::patch('trips/{trip}/geofences/{geofence}', [TripTrackingController::class, 'updateGeofence']);
+        Route::delete('trips/{trip}/geofences/{geofence}', [TripTrackingController::class, 'destroyGeofence']);
+        Route::get('trips/{trip}/location-alerts', [TripTrackingController::class, 'alerts']);
+        Route::post('trips/{trip}/members/{member}/alert', [TripTrackingController::class, 'triggerAlert']);
+        Route::post('trips/{trip}/location-alerts/{alert}/acknowledge', [TripTrackingController::class, 'acknowledgeAlert']);
+        Route::post('trips/{trip}/location-alerts/{alert}/cancel', [TripTrackingController::class, 'cancelAlert']);
     });
 });

@@ -96,7 +96,7 @@ class ExpenseService
             $attributes['updated_by'] = $actor->id;
             $attributes['version'] = 1;
             $attributes['duplicate_override'] = ! empty($duplicates);
-            if (! empty($duplicates) && ! empty($attributes['duplicate_of_id'])) {
+            if (! empty($duplicates) && empty($attributes['duplicate_of_id'])) {
                 $attributes['duplicate_of_id'] = $duplicates[0]['expense_id'];
             }
 

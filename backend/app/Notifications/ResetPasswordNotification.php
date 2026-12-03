@@ -20,9 +20,9 @@ class ResetPasswordNotification extends Notification
     public function toMail(object $notifiable): MailMessage
     {
         return (new MailMessage)
-            ->subject('Reset your GoaSplit password')
+            ->subject('Reset your Tracker password')
             ->greeting('Hello '.$notifiable->name)
-            ->line('We received a request to reset your GoaSplit password.')
+            ->line('We received a request to reset your Tracker password.')
             ->action('Reset password', $this->resetUrl)
             ->line('This link expires in 60 minutes. If you did not request it, you can ignore this email.');
     }

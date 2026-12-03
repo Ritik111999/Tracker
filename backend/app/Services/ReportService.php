@@ -29,7 +29,7 @@ class ReportService
         $gross = (int) $expenses->sum('base_amount_minor');
         $refunded = (int) $refunds->sum('amount_minor');
         $net = max(0, $gross - $refunded);
-        $days = max(1, $trip->start_date->diffInDays($trip->end_date) + 1);
+        $days = max(1, (int) round($trip->start_date->diffInDays($trip->end_date)) + 1);
         $memberCount = max(1, $trip->members()->where('status', 'active')->count());
         $balances = $this->balances->balances($trip);
         $personal = (int) PersonalExpense::where('trip_id', $trip->id)->sum('base_amount_minor');
@@ -216,7 +216,7 @@ class ReportService
                     return $name.' '.Money::fromMinor($split->amount_minor, $expense->base_currency);
                 })->implode('; ');
 
-                fputcsv($handle, [
+                fputcsv($handle, array_map(fn ($cell) => $this->csvSafe($cell), [
                     $expense->transaction_date->toDateString(),
                     $expense->transaction_time,
                     $expense->title,
@@ -234,7 +234,7 @@ class ReportService
                     $expense->status,
                     $expense->invoice_number,
                     $expense->notes,
-                ]);
+                ]));
             }
 
             fclose($handle);
@@ -255,7 +255,7 @@ class ReportService
             'expenses' => $expenses,
             'members' => $members,
             'generatedAt' => Carbon::now($trip->timezone)->format('d M Y, H:i'),
-            'money' => fn (int $minor, string $currency) => 'INR '.number_format($minor / 100, 2),
+            'money' => fn (int $minor, string $currency) => $currency.' '.Money::fromMinor($minor, $currency),
         ])->render();
 
         return Pdf::loadHTML($html)
@@ -279,6 +279,20 @@ class ReportService
             ->orderBy('transaction_date')
             ->orderBy('id')
             ->get();
+    }
+
+    private function csvSafe(mixed $value): string
+    {
+        if ($value === null) {
+            return '';
+        }
+
+        $str = (string) $value;
+        if ($str !== '' && preg_match('/^[=+\-@\t\r]/', $str) === 1 && ! is_numeric($str)) {
+            return "'".$str;
+        }
+
+        return $str;
     }
 
     /** @return Collection<int, Refund> */

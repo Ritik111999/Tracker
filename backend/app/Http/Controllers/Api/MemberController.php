@@ -36,6 +36,7 @@ class MemberController extends Controller
         $data = $request->validate([
             'display_name' => ['required', 'string', 'max:100'],
             'email' => ['nullable', 'email:rfc', 'max:191'],
+            'mobile' => ['nullable', 'string', 'max:30'],
             'role' => ['nullable', 'in:member,admin'],
         ]);
 
@@ -61,6 +62,7 @@ class MemberController extends Controller
 
         $data = $request->validate([
             'display_name' => ['sometimes', 'string', 'max:100'],
+            'mobile' => ['sometimes', 'nullable', 'string', 'max:30'],
             'role' => ['sometimes', 'in:member,admin'],
             'status' => ['sometimes', 'in:active,inactive'],
         ]);

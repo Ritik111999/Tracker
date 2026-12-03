@@ -27,10 +27,10 @@ export function buildUpiPaymentUri({
   recipientName,
   amountMinor,
   currency = 'INR',
-  note = 'GoaSplit settlement',
+  note = 'Tracker settlement',
 }: UpiPaymentUriOptions): string {
   const cleanId = upiId.trim();
-  const cleanName = recipientName.trim() || 'GoaSplit Member';
+  const cleanName = recipientName.trim() || 'Tracker Member';
   const amountDecimal =
     amountMinor > 0 ? minorToDecimal(amountMinor, currency) : '0.00';
 
@@ -39,7 +39,7 @@ export function buildUpiPaymentUri({
     `pn=${encodeURIComponent(cleanName)}`,
     `am=${encodeURIComponent(amountDecimal)}`,
     `cu=${encodeURIComponent(currency.toUpperCase())}`,
-    `tn=${encodeURIComponent(note.trim() || 'GoaSplit settlement')}`,
+    `tn=${encodeURIComponent(note.trim() || 'Tracker settlement')}`,
   ].join('&');
 
   return `upi://pay?${query}`;

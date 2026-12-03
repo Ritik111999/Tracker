@@ -25,11 +25,13 @@ class BudgetService
     public function summary(Trip $trip, User $user): array
     {
         $member = $trip->members()->where('user_id', $user->id)->first();
-        $days = max(1, $trip->start_date->diffInDays($trip->end_date) + 1);
+        $startDate = Carbon::parse($trip->start_date->toDateString(), $trip->timezone)->startOfDay();
+        $endDate = Carbon::parse($trip->end_date->toDateString(), $trip->timezone)->startOfDay();
+        $days = max(1, (int) round($startDate->diffInDays($endDate)) + 1);
         $today = Carbon::now($trip->timezone)->startOfDay();
         $elapsed = 0;
-        if ($today->gte($trip->start_date)) {
-            $elapsed = min($days, $trip->start_date->diffInDays($today) + 1);
+        if ($today->gte($startDate)) {
+            $elapsed = min($days, (int) round($startDate->diffInDays($today)) + 1);
         }
         $remainingDays = max(0, $days - $elapsed);
 
@@ -108,7 +110,7 @@ class BudgetService
 
         $avgDaily = $elapsed > 0 ? (int) round($groupSpent / $elapsed) : 0;
         $remainingBudget = $groupBudget !== null ? $groupBudget - $groupSpent : null;
-        $estimatedRemaining = $remainingDays > 0 ? $avgDaily * $remainingDays : 0;
+        $estimatedRemaining = $remainingDays > 0 ? (int) round($avgDaily * $remainingDays) : 0;
 
         return [
             'days' => $days,

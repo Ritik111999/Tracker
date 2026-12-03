@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="utf-8">
-    <title>{{ $trip->name }} — GoaSplit report</title>
+    <title>{{ $trip->name }} — Tracker report</title>
     <style>
         * { box-sizing: border-box; }
         body { font-family: "DejaVu Sans", sans-serif; color: #0f172a; font-size: 10.5px; margin: 28px; }
@@ -134,7 +134,7 @@
 </table>
 
 <div class="footer">
-    GoaSplit report · All amounts are shown in {{ $trip->currency }} minor units converted by the report service.
+    Tracker report · All amounts are shown in {{ $trip->currency }} minor units converted by the report service.
     Financial records are append-only and refunds are allocated pro-rata across payer contributions.
 </div>
 </body>

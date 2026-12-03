@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowUpRight,
   HandCoins,
+  Phone,
   ReceiptText,
 } from 'lucide-react-native';
 import React from 'react';
@@ -26,6 +27,9 @@ import {
 } from '../../components/ui';
 import { formatDisplayDate } from '../../lib/date';
 import { formatMinor } from '../../lib/money';
+import { openMemberDialer } from '../../lib/phone';
+import { useAuth } from '../../providers/AuthProvider';
+import { useToast } from '../../providers/ToastProvider';
 import { useTheme } from '../../theme/ThemeProvider';
 import type { AppScreenProps } from '../../navigation/types';
 
@@ -34,6 +38,8 @@ export function MemberDetailsScreen({
   route,
 }: AppScreenProps<'MemberDetails'>) {
   const theme = useTheme();
+  const toast = useToast();
+  const { user } = useAuth();
   const { tripId, memberId } = route.params;
 
   const detailQuery = useQuery({
@@ -60,6 +66,7 @@ export function MemberDetailsScreen({
     detailQuery.data;
   const settled = Math.abs(stats.net_minor) < 1;
   const positive = stats.net_minor > 0;
+  const isMe = user?.id != null && member.user_id === user.id;
 
   return (
     <Screen
@@ -86,6 +93,11 @@ export function MemberDetailsScreen({
           <AppText variant="title" numberOfLines={1}>
             {member.display_name}
           </AppText>
+          {member.mobile ? (
+            <AppText variant="caption" color={theme.colors.textMuted}>
+              {member.mobile}
+            </AppText>
+          ) : null}
           <View style={{ flexDirection: 'row', gap: 6 }}>
             <Badge
               label={member.role}
@@ -99,6 +111,19 @@ export function MemberDetailsScreen({
             ) : null}
           </View>
         </View>
+        {!isMe && member.mobile ? (
+          <IconButton
+            accessibilityLabel={`Call ${member.display_name}`}
+            icon={Phone}
+            size={18}
+            variant="soft"
+            onPress={() =>
+              openMemberDialer(member.display_name, member.mobile, msg =>
+                toast.show(msg, 'error'),
+              )
+            }
+          />
+        ) : null}
       </View>
 
       <Card

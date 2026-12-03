@@ -120,7 +120,7 @@ export function ViewShareScreen({
   const shareSummary = async (viaWhatsApp: boolean) => {
     if (!balances) return;
     const lines = [
-      `*${trip?.name ?? 'GoaSplit'} — Everyone's Share* (${currency})`,
+      `*${trip?.name ?? 'Tracker'} — Everyone's Share* (${currency})`,
       `Total Trip Spend: ${formatMinor(totalSpentMinor, currency)}`,
       ...(activeMembersCount > 0
         ? [`Average per member (${activeMembersCount}): ${formatMinor(perPersonAvgMinor, currency)}`]

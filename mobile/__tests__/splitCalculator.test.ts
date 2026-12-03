@@ -140,10 +140,10 @@ describe('upi helpers', () => {
       recipientName: 'Aarav Sharma',
       amountMinor: 50000,
       currency: 'INR',
-      note: 'GoaSplit settlement',
+      note: 'Tracker settlement',
     });
     expect(uri).toBe(
-      'upi://pay?pa=recipient%40upi&pn=Aarav%20Sharma&am=500.00&cu=INR&tn=GoaSplit%20settlement',
+      'upi://pay?pa=recipient%40upi&pn=Aarav%20Sharma&am=500.00&cu=INR&tn=Tracker%20settlement',
     );
   });
 });

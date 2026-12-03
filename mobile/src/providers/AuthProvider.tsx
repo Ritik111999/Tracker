@@ -152,7 +152,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const login = useCallback(
     async (input: LoginInput) => {
       const session = await api.auth.login({
-        device_name: 'GoaSplit Mobile',
+        device_name: 'Tracker Mobile',
         ...input,
       });
 
@@ -168,7 +168,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const register = useCallback(
     async (input: RegisterInput) => {
       const session = await api.auth.register({
-        device_name: 'GoaSplit Mobile',
+        device_name: 'Tracker Mobile',
         ...input,
       });
 

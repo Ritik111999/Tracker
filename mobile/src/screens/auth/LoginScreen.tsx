@@ -62,7 +62,7 @@ export function LoginScreen({ navigation }: AuthScreenProps<'Login'>) {
           }}
         >
           <AppText variant="small" color={theme.colors.textMuted}>
-            New to GoaSplit?
+            New to Tracker?
           </AppText>
           <Pressable
             accessibilityRole="button"

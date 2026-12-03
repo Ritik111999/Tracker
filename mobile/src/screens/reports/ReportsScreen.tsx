@@ -128,7 +128,7 @@ export function ReportsScreen({
       await RNShare.open({
         url: `file://${target}`,
         type: kind === 'csv' ? 'text/csv' : 'application/pdf',
-        filename: `GoaSplit-${trip?.name ?? tripId}.${ext}`,
+        filename: `Tracker-${trip?.name ?? tripId}.${ext}`,
       });
     } catch (error) {
       if (
@@ -148,7 +148,7 @@ export function ReportsScreen({
     const s = summaryQuery.data;
     if (!s) return;
     const lines = [
-      `*${trip?.name ?? 'GoaSplit'} Summary* (${s.currency})`,
+      `*${trip?.name ?? 'Tracker'} Summary* (${s.currency})`,
       `Total Group Spend: ${formatMinor(s.net_spend_minor, s.currency)}`,
       `Expenses: ${s.expense_count} · Avg/day: ${formatMinor(
         s.average_per_day_minor,

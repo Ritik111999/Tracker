@@ -139,6 +139,9 @@ jest.mock('@maplibre/maplibre-react-native', () => {
     LocationManager: {
       start: jest.fn(),
       stop: jest.fn(),
+      addListener: jest.fn(),
+      removeListener: jest.fn(),
+      setMinDisplacement: jest.fn(),
       getCurrentPosition: jest.fn(async () => undefined),
     },
   };

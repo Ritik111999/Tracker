@@ -242,7 +242,7 @@ export function SettleUpScreen({
           recipientName: toMember?.display_name ?? 'Recipient',
           amountMinor: parsedAmountMinor,
           currency,
-          note: `${trip?.name ?? 'GoaSplit'} settlement`,
+          note: `${trip?.name ?? 'Tracker'} settlement`,
         })
       : null;
 
@@ -273,7 +273,7 @@ export function SettleUpScreen({
       parsedAmountMinor > 0
         ? formatMinor(parsedAmountMinor, currency)
         : 'settlement';
-    const text = `GoaSplit payment for ${trip?.name ?? 'trip'}: ${
+    const text = `Tracker payment for ${trip?.name ?? 'trip'}: ${
       fromMember?.display_name ?? 'Member'
     } → ${toMember?.display_name ?? 'Recipient'} (${amountLabel})${
       recipientUpi ? `\nUPI ID: ${recipientUpi}` : ''

@@ -201,7 +201,7 @@ export function HomeScreen() {
             compact
             icon={MapPin}
             title="Plan your first trip"
-            description="Create a trip, invite your people and let GoaSplit handle the money math."
+            description="Create a trip, invite your people and let Tracker handle the money math."
             actionLabel="Create a trip"
             onAction={() => navigation.navigate('CreateTrip')}
           />
@@ -767,7 +767,7 @@ export function HomeScreen() {
                     compact
                     icon={CalendarDays}
                     title="No expenses yet"
-                    description="Add the first bill and GoaSplit will work out everyone's share."
+                    description="Add the first bill and Tracker will work out everyone's share."
                     actionLabel="Add expense"
                     onAction={() =>
                       navigation.navigate('ExpenseForm', {

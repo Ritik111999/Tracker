@@ -119,9 +119,10 @@ export function parseAmountToMinor(
 }
 
 export function minorToDecimal(minor: number, currency = 'INR'): string {
+  const safeMinor = Math.round(Number(minor) || 0);
   const scale = minorUnits(currency);
-  const negative = minor < 0;
-  const digits = String(Math.abs(minor));
+  const negative = safeMinor < 0;
+  const digits = String(Math.abs(safeMinor));
 
   if (scale === 0) {
     return `${negative ? '-' : ''}${digits}`;
@@ -135,10 +136,11 @@ export function minorToDecimal(minor: number, currency = 'INR'): string {
 }
 
 export function formatMinor(minor: number, currency = 'INR'): string {
+  const safeMinor = Math.round(Number(minor) || 0);
   const code = normalizeCurrency(currency);
   const scale = minorUnits(code);
-  const negative = minor < 0;
-  const digits = String(Math.abs(minor));
+  const negative = safeMinor < 0;
+  const digits = String(Math.abs(safeMinor));
 
   let integer = digits;
   let fraction = '';

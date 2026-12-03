@@ -14,10 +14,11 @@ import {
   type OfflinePackStatus,
   UserLocation,
 } from '@maplibre/maplibre-react-native';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
   ArrowUpDown,
+  BellRing,
   Check,
   ChevronDown,
   ChevronUp,
@@ -28,10 +29,14 @@ import {
   MapPin,
   Minus,
   Navigation,
+  Phone,
   Plus,
+  Radar,
   RefreshCw,
+  Route,
   Search,
   Trash2,
+  Users,
   WifiOff,
   X,
 } from 'lucide-react-native';
@@ -49,9 +54,21 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { api } from '../../api/endpoints';
 import { queryKeys } from '../../api/queryKeys';
-import type { Expense } from '../../api/types';
+import type {
+  Expense,
+  TripGeofence,
+  TripJourney,
+  TripMemberLocation,
+} from '../../api/types';
+import {
+  GeofencesSheet,
+  JourneyTrackerSheet,
+  type MemberFilterMode,
+  MembersLocationSheet,
+} from '../../components/maps/MapTrackingSheets';
 import {
   AppText,
+  Avatar,
   Badge,
   BottomSheet,
   Button,
@@ -63,7 +80,13 @@ import {
   ProgressBar,
 } from '../../components/ui';
 import { formatDisplayDate } from '../../lib/date';
+import { errorMessage } from '../../lib/format';
 import { formatMinor } from '../../lib/money';
+import { openMemberDialer } from '../../lib/phone';
+import {
+  buildCirclePolygon,
+  formatStopwatch,
+} from '../../lib/nativeLocation';
 import {
   type ComputedRoute,
   distanceKm,
@@ -85,7 +108,12 @@ import {
   type SearchPlaceResult,
   toCoord,
 } from '../../lib/offlineMaps';
+import { useAuth } from '../../providers/AuthProvider';
 import { useOfflineQueue } from '../../providers/OfflineQueueProvider';
+import {
+  type QueuedJourneyItem,
+  useTracking,
+} from '../../providers/TrackingProvider';
 import { useToast } from '../../providers/ToastProvider';
 import { useTrips } from '../../providers/TripProvider';
 import { useTheme } from '../../theme/ThemeProvider';
@@ -122,8 +150,24 @@ export function OfflineMapScreen({
   const theme = useTheme();
   const toast = useToast();
   const insets = useSafeAreaInsets();
+  const queryClient = useQueryClient();
+  const { user } = useAuth();
   const { trips } = useTrips();
   const { isOnline } = useOfflineQueue();
+  const {
+    activeJourney,
+    activeDistanceMeters,
+    activeElapsedSeconds,
+    queuedJourneys,
+    isSharingInTrip,
+    startJourney,
+    pauseJourney,
+    resumeJourney,
+    discardJourney,
+    stopAndSaveJourney,
+    toggleLocationSharing,
+    pushCurrentLocation,
+  } = useTracking();
 
   const {
     tripId,
@@ -144,6 +188,17 @@ export function OfflineMapScreen({
   const expensesQuery = useQuery({
     queryKey: queryKeys.expenses(tripId, { map: true }),
     queryFn: () => api.expenses.list(tripId, { per_page: 100 }),
+  });
+
+  const locationsQuery = useQuery({
+    queryKey: queryKeys.tripLocations(tripId),
+    queryFn: () => api.tracking.locations(tripId),
+    refetchInterval: 3000,
+  });
+
+  const journeysQuery = useQuery({
+    queryKey: queryKeys.journeys(tripId),
+    queryFn: () => api.tracking.listJourneys(tripId),
   });
 
   const pinnedExpenses = useMemo(() => {
@@ -223,7 +278,20 @@ export function OfflineMapScreen({
   const [stepsExpanded, setStepsExpanded] = useState(false);
   const [pickingOrigin, setPickingOrigin] = useState(false);
 
-  // Offline packs state
+  useEffect(() => {
+    if (Platform.OS === 'android') {
+      PermissionsAndroid.check(
+        PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION,
+      )
+        .then(granted => {
+          if (granted) {
+            setHasLocationPermission(true);
+            LocationManager.start();
+          }
+        })
+        .catch(() => undefined);
+    }
+  }, []);
   const [offlineSheetOpen, setOfflineSheetOpen] = useState(false);
   const [packs, setPacks] = useState<PackEntry[]>([]);
   const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
@@ -231,6 +299,70 @@ export function OfflineMapScreen({
     percent: number;
     tiles: number;
   } | null>(null);
+
+  // Journey, member location, geofence & alert sheets/state
+  const [membersSheetOpen, setMembersSheetOpen] = useState(false);
+  const [journeySheetOpen, setJourneySheetOpen] = useState(false);
+  const [geofencesSheetOpen, setGeofencesSheetOpen] = useState(false);
+  const [memberFilterMode, setMemberFilterMode] =
+    useState<MemberFilterMode>('all');
+  const [selectedMemberIds, setSelectedMemberIds] = useState<number[]>([]);
+  const [selectedMemberPin, setSelectedMemberPin] =
+    useState<TripMemberLocation | null>(null);
+  const [displayedJourney, setDisplayedJourney] = useState<{
+    id: number | string;
+    title: string;
+    coordinates: LngLat[];
+    distanceMeters: number;
+    durationSeconds: number;
+  } | null>(null);
+  const [pickingGeofenceCenter, setPickingGeofenceCenter] = useState(false);
+  const [geofenceDraftCenter, setGeofenceDraftCenter] = useState<{
+    latitude: number;
+    longitude: number;
+  } | null>(null);
+
+  const isSharing = isSharingInTrip(tripId);
+  const memberLocations = useMemo(
+    () => locationsQuery.data?.members ?? [],
+    [locationsQuery.data?.members],
+  );
+  const geofences = useMemo(
+    () => locationsQuery.data?.geofences ?? [],
+    [locationsQuery.data?.geofences],
+  );
+  const tripAlerts = useMemo(
+    () => locationsQuery.data?.alerts ?? [],
+    [locationsQuery.data?.alerts],
+  );
+  const savedJourneys = useMemo(
+    () => journeysQuery.data ?? [],
+    [journeysQuery.data],
+  );
+
+  const visibleSharingMembers = useMemo(() => {
+    if (memberFilterMode === 'none') {
+      return [];
+    }
+    return memberLocations.filter(m => {
+      if (!m.is_sharing || m.latitude === null || m.longitude === null) {
+        return false;
+      }
+      if (memberFilterMode === 'all') {
+        return true;
+      }
+      return selectedMemberIds.includes(m.member_id);
+    });
+  }, [memberFilterMode, memberLocations, selectedMemberIds]);
+
+  const toggleSelectedMember = (memberId: number) => {
+    setMemberFilterMode('custom');
+    setSelectedMemberIds(prev =>
+      prev.includes(memberId)
+        ? prev.filter(id => id !== memberId)
+        : [...prev, memberId],
+    );
+  };
 
   const loadOfflinePacks = useCallback(async () => {
     try {
@@ -412,6 +544,72 @@ export function OfflineMapScreen({
     };
   }, [activeRoute]);
 
+  const liveJourneyGeoJson = useMemo<GeoJSON.FeatureCollection | null>(() => {
+    if (
+      !activeJourney ||
+      activeJourney.tripId !== tripId ||
+      activeJourney.points.length < 2
+    ) {
+      return null;
+    }
+    return {
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          properties: {},
+          geometry: {
+            type: 'LineString',
+            coordinates: activeJourney.points.map(p => [p.lng, p.lat] as LngLat),
+          },
+        },
+      ],
+    };
+  }, [activeJourney, tripId]);
+
+  const savedJourneyGeoJson = useMemo<GeoJSON.FeatureCollection | null>(() => {
+    if (!displayedJourney || displayedJourney.coordinates.length < 2) {
+      return null;
+    }
+    return {
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          properties: {},
+          geometry: {
+            type: 'LineString',
+            coordinates: displayedJourney.coordinates,
+          },
+        },
+      ],
+    };
+  }, [displayedJourney]);
+
+  const geofencesGeoJson = useMemo<GeoJSON.FeatureCollection | null>(() => {
+    const active = geofences.filter(g => g.is_active);
+    if (active.length === 0) {
+      return null;
+    }
+    return {
+      type: 'FeatureCollection',
+      features: active.map(fence => ({
+        type: 'Feature',
+        properties: { id: fence.id, name: fence.name },
+        geometry: {
+          type: 'Polygon',
+          coordinates: [
+            buildCirclePolygon(
+              fence.latitude,
+              fence.longitude,
+              fence.radius_meters,
+            ),
+          ],
+        },
+      })),
+    };
+  }, [geofences]);
+
   const startRouteTo = async (
     dest: RoutePoint,
     customOrigin?: RoutePoint,
@@ -463,6 +661,13 @@ export function OfflineMapScreen({
       return;
     }
 
+    if (pickingGeofenceCenter) {
+      setGeofenceDraftCenter({ latitude: lat, longitude: lng });
+      setPickingGeofenceCenter(false);
+      setGeofencesSheetOpen(true);
+      return;
+    }
+
     if (pickingOrigin && activeRoute) {
       const nearest = nearestOfflinePlace(lat, lng, 10);
       const newOrigin: RoutePoint = {
@@ -475,6 +680,7 @@ export function OfflineMapScreen({
     }
 
     setSelectedExpenseId(null);
+    setSelectedMemberPin(null);
   };
 
   const selectOfflinePlace = (place: OfflinePlace) => {
@@ -810,6 +1016,145 @@ export function OfflineMapScreen({
 
         {hasLocationPermission ? <UserLocation animated accuracy /> : null}
 
+        {geofencesGeoJson ? (
+          <GeoJSONSource id="geofences-source" data={geofencesGeoJson}>
+            <Layer
+              id="geofences-fill"
+              type="fill"
+              paint={{
+                'fill-color': theme.colors.info,
+                'fill-opacity': 0.16,
+              }}
+            />
+            <Layer
+              id="geofences-outline"
+              type="line"
+              paint={{
+                'line-color': theme.colors.info,
+                'line-width': 2.5,
+                'line-dasharray': [2, 1.5],
+              }}
+            />
+          </GeoJSONSource>
+        ) : null}
+
+        {savedJourneyGeoJson ? (
+          <GeoJSONSource id="saved-journey-source" data={savedJourneyGeoJson}>
+            <Layer
+              id="saved-journey-casing"
+              type="line"
+              layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+              paint={{
+                'line-color': '#FFFFFF',
+                'line-width': 8,
+                'line-opacity': 0.9,
+              }}
+            />
+            <Layer
+              id="saved-journey-line"
+              type="line"
+              layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+              paint={{
+                'line-color': '#6366F1',
+                'line-width': 5,
+              }}
+            />
+          </GeoJSONSource>
+        ) : null}
+
+        {liveJourneyGeoJson ? (
+          <GeoJSONSource id="live-journey-source" data={liveJourneyGeoJson}>
+            <Layer
+              id="live-journey-line"
+              type="line"
+              layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+              paint={{
+                'line-color': theme.colors.danger,
+                'line-width': 5,
+              }}
+            />
+          </GeoJSONSource>
+        ) : null}
+
+        {geofences
+          .filter(g => g.is_active)
+          .map(fence => (
+            <Marker
+              key={`fence-${fence.id}`}
+              id={`fence-${fence.id}`}
+              lngLat={[fence.longitude, fence.latitude]}
+              anchor="center"
+              onPress={() => {
+                flyToPoint(fence.longitude, fence.latitude, 14.5);
+                setGeofencesSheetOpen(true);
+              }}
+            >
+              <View
+                style={[
+                  styles.geofenceBadge,
+                  {
+                    backgroundColor: theme.colors.surface,
+                    borderColor: theme.colors.info,
+                  },
+                ]}
+              >
+                <Radar color={theme.colors.info} size={12} />
+                <AppText variant="caption" numberOfLines={1}>
+                  {fence.name}
+                </AppText>
+              </View>
+            </Marker>
+          ))}
+
+        {visibleSharingMembers.map(member => (
+          <Marker
+            key={`member-${member.member_id}`}
+            id={`member-${member.member_id}`}
+            lngLat={[member.longitude as number, member.latitude as number]}
+            anchor="bottom"
+            onPress={() => {
+              setSelectedExpenseId(null);
+              setSelectedMemberPin(member);
+              flyToPoint(
+                member.longitude as number,
+                member.latitude as number,
+                14.5,
+              );
+            }}
+          >
+            <View style={styles.memberPinWrap}>
+              <View
+                style={[
+                  styles.memberAvatarRing,
+                  {
+                    backgroundColor: theme.colors.surface,
+                    borderColor: theme.colors.success,
+                  },
+                ]}
+              >
+                <Avatar
+                  name={member.display_name}
+                  size={34}
+                  uri={member.avatar_url}
+                />
+              </View>
+              <View
+                style={[
+                  styles.memberNamePill,
+                  {
+                    backgroundColor: theme.colors.surface,
+                    borderColor: theme.colors.borderStrong,
+                  },
+                ]}
+              >
+                <AppText variant="caption" numberOfLines={1}>
+                  {member.display_name.split(' ')[0]}
+                </AppText>
+              </View>
+            </View>
+          </Marker>
+        ))}
+
         {routeGeoJson ? (
           <GeoJSONSource id="route-source" data={routeGeoJson}>
             <Layer
@@ -1082,6 +1427,167 @@ export function OfflineMapScreen({
           ) : null}
         </View>
 
+        {!isPickMode ? (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.quickToolsRow}
+          >
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setJourneySheetOpen(true)}
+              style={[
+                styles.toolPill,
+                {
+                  backgroundColor:
+                    activeJourney?.tripId === tripId
+                      ? theme.colors.dangerSoft
+                      : theme.colors.surface,
+                  borderColor:
+                    activeJourney?.tripId === tripId
+                      ? theme.colors.danger
+                      : theme.colors.border,
+                },
+              ]}
+            >
+              <Route
+                color={
+                  activeJourney?.tripId === tripId
+                    ? theme.colors.danger
+                    : theme.colors.primary
+                }
+                size={14}
+              />
+              <AppText
+                variant="caption"
+                color={
+                  activeJourney?.tripId === tripId
+                    ? theme.colors.danger
+                    : theme.colors.text
+                }
+              >
+                {activeJourney?.tripId === tripId
+                  ? `${activeJourney.isPaused ? 'Paused' : 'REC'} · ${formatStopwatch(activeElapsedSeconds)}`
+                  : `Journey (${savedJourneys.length})`}
+              </AppText>
+            </Pressable>
+
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setMembersSheetOpen(true)}
+              style={[
+                styles.toolPill,
+                {
+                  backgroundColor:
+                    memberFilterMode === 'none'
+                      ? theme.colors.surfaceMuted
+                      : theme.colors.surface,
+                  borderColor:
+                    visibleSharingMembers.length > 0
+                      ? theme.colors.success
+                      : theme.colors.border,
+                },
+              ]}
+            >
+              <Users
+                color={
+                  visibleSharingMembers.length > 0
+                    ? theme.colors.success
+                    : theme.colors.primary
+                }
+                size={14}
+              />
+              <AppText variant="caption">
+                {memberFilterMode === 'none'
+                  ? 'Members: Hidden'
+                  : `Members (${visibleSharingMembers.length})`}
+              </AppText>
+            </Pressable>
+
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => {
+                if (!geofenceDraftCenter) {
+                  mapRef.current
+                    ?.getCenter()
+                    .then(center => {
+                      if (center) {
+                        setGeofenceDraftCenter({
+                          longitude: center[0],
+                          latitude: center[1],
+                        });
+                      }
+                    })
+                    .catch(() => undefined);
+                }
+                setGeofencesSheetOpen(true);
+              }}
+              style={[
+                styles.toolPill,
+                {
+                  backgroundColor: theme.colors.surface,
+                  borderColor:
+                    geofences.length > 0
+                      ? theme.colors.info
+                      : theme.colors.border,
+                },
+              ]}
+            >
+              <Radar color={theme.colors.info} size={14} />
+              <AppText variant="caption">Zones ({geofences.length})</AppText>
+            </Pressable>
+
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => toggleLocationSharing(tripId, !isSharing)}
+              style={[
+                styles.toolPill,
+                {
+                  backgroundColor: isSharing
+                    ? theme.colors.successSoft
+                    : theme.colors.surface,
+                  borderColor: isSharing
+                    ? theme.colors.success
+                    : theme.colors.border,
+                },
+              ]}
+            >
+              <LocateFixed
+                color={isSharing ? theme.colors.success : theme.colors.textMuted}
+                size={14}
+              />
+              <AppText
+                variant="caption"
+                color={isSharing ? theme.colors.success : theme.colors.text}
+              >
+                {isSharing ? 'Sharing live' : 'Share my loc'}
+              </AppText>
+            </Pressable>
+          </ScrollView>
+        ) : null}
+
+        {pickingGeofenceCenter ? (
+          <View
+            style={[
+              styles.offlineBanner,
+              {
+                backgroundColor: theme.colors.infoSoft,
+                borderColor: theme.colors.info,
+              },
+            ]}
+          >
+            <Radar color={theme.colors.info} size={15} />
+            <AppText variant="caption" style={{ flex: 1 }}>
+              Tap anywhere on the map to set the geofence center.
+            </AppText>
+            <Pressable onPress={() => setPickingGeofenceCenter(false)}>
+              <AppText variant="caption" color={theme.colors.info}>
+                Cancel
+              </AppText>
+            </Pressable>
+          </View>
+        ) : null}
+
         {!isOnline && readyPacksCount === 0 ? (
           <View
             style={[
@@ -1345,6 +1851,123 @@ export function OfflineMapScreen({
                   })
                 }
                 style={{ flex: 1 }}
+              />
+            </View>
+          </Card>
+        ) : selectedMemberPin ? (
+          <Card style={{ gap: theme.spacing.sm }}>
+            <View style={{ alignItems: 'center', flexDirection: 'row', gap: 10 }}>
+              <Avatar
+                name={selectedMemberPin.display_name}
+                size={42}
+                uri={selectedMemberPin.avatar_url}
+              />
+              <View style={{ flex: 1 }}>
+                <AppText variant="subheading" numberOfLines={1}>
+                  {selectedMemberPin.display_name}
+                </AppText>
+                <AppText variant="caption" color={theme.colors.textMuted}>
+                  Sharing live location
+                </AppText>
+              </View>
+              <IconButton
+                accessibilityLabel="Dismiss member card"
+                icon={X}
+                size={16}
+                variant="plain"
+                onPress={() => setSelectedMemberPin(null)}
+              />
+            </View>
+            <View
+              style={{
+                flexDirection: 'row',
+                flexWrap: 'wrap',
+                gap: theme.spacing.sm,
+              }}
+            >
+              <Button
+                icon={Navigation}
+                label="Route"
+                size="sm"
+                variant="soft"
+                onPress={() => {
+                  if (
+                    selectedMemberPin.latitude !== null &&
+                    selectedMemberPin.longitude !== null
+                  ) {
+                    const target = selectedMemberPin;
+                    setSelectedMemberPin(null);
+                    startRouteTo({
+                      name: target.display_name,
+                      latitude: target.latitude as number,
+                      longitude: target.longitude as number,
+                    });
+                  }
+                }}
+                style={{ flex: 1 }}
+              />
+              {selectedMemberPin.mobile &&
+              selectedMemberPin.user_id !== user?.id ? (
+                <Button
+                  icon={Phone}
+                  label="Call"
+                  size="sm"
+                  variant="outline"
+                  onPress={() =>
+                    openMemberDialer(
+                      selectedMemberPin.display_name,
+                      selectedMemberPin.mobile,
+                      msg => toast.show(msg, 'error'),
+                    )
+                  }
+                  style={{ flex: 1 }}
+                />
+              ) : null}
+              <Button
+                icon={BellRing}
+                label="Ring alert"
+                size="sm"
+                variant="danger"
+                onPress={async () => {
+                  try {
+                    await api.tracking.triggerAlert(
+                      tripId,
+                      selectedMemberPin.member_id,
+                    );
+                    toast.show(
+                      `Sound & vibration alert sent to ${selectedMemberPin.display_name}`,
+                      'success',
+                    );
+                    queryClient.invalidateQueries({
+                      queryKey: queryKeys.tripLocations(tripId),
+                    });
+                  } catch (err) {
+                    toast.show(errorMessage(err), 'error');
+                  }
+                }}
+                style={{ flex: 1 }}
+              />
+            </View>
+          </Card>
+        ) : displayedJourney ? (
+          <Card style={{ gap: theme.spacing.sm }}>
+            <View style={{ alignItems: 'center', flexDirection: 'row', gap: 8 }}>
+              <View style={{ flex: 1 }}>
+                <AppText variant="subheading" numberOfLines={1}>
+                  {displayedJourney.title}
+                </AppText>
+                <AppText variant="caption" color={theme.colors.textMuted}>
+                  {formatRouteDistance(displayedJourney.distanceMeters)} ·{' '}
+                  {formatRouteDuration(displayedJourney.durationSeconds)} · Saved
+                  journey
+                </AppText>
+              </View>
+              <IconButton
+                accessibilityLabel="Close journey preview"
+                icon={X}
+                size={16}
+                variant="plain"
+                onPress={() => setDisplayedJourney(null)}
               />
             </View>
           </Card>
@@ -1723,6 +2346,174 @@ export function OfflineMapScreen({
           ) : null}
         </View>
       </BottomSheet>
+
+      <MembersLocationSheet
+        visible={membersSheetOpen}
+        onClose={() => setMembersSheetOpen(false)}
+        currentUserId={user?.id ?? null}
+        members={memberLocations}
+        alerts={tripAlerts}
+        isSharing={isSharing}
+        filterMode={memberFilterMode}
+        selectedMemberIds={selectedMemberIds}
+        onChangeFilterMode={setMemberFilterMode}
+        onToggleSelectedMember={toggleSelectedMember}
+        onToggleSharing={async enabled => {
+          await toggleLocationSharing(tripId, enabled);
+        }}
+        onRefreshNow={async () => {
+          await pushCurrentLocation(tripId);
+          toast.show('Location ping sent', 'success');
+        }}
+        onFocusMember={member => {
+          if (member.latitude !== null && member.longitude !== null) {
+            setSelectedMemberPin(member);
+            flyToPoint(member.longitude, member.latitude, 15);
+          }
+        }}
+        onRouteToMember={member => {
+          if (member.latitude !== null && member.longitude !== null) {
+            startRouteTo({
+              name: member.display_name,
+              latitude: member.latitude,
+              longitude: member.longitude,
+            });
+          }
+        }}
+        onTriggerAlert={async (member, message) => {
+          try {
+            await api.tracking.triggerAlert(tripId, member.member_id, message);
+            await queryClient.invalidateQueries({
+              queryKey: queryKeys.tripLocations(tripId),
+            });
+            toast.show(
+              `Ringing alert sent to ${member.display_name}`,
+              'success',
+            );
+          } catch (err) {
+            toast.show(errorMessage(err), 'error');
+          }
+        }}
+        onCancelAlert={async alertId => {
+          try {
+            await api.tracking.cancelAlert(tripId, alertId);
+            await queryClient.invalidateQueries({
+              queryKey: queryKeys.tripLocations(tripId),
+            });
+            toast.show('Alert stopped', 'info');
+          } catch (err) {
+            toast.show(errorMessage(err), 'error');
+          }
+        }}
+      />
+
+      <JourneyTrackerSheet
+        visible={journeySheetOpen}
+        onClose={() => setJourneySheetOpen(false)}
+        tripId={tripId}
+        activeJourney={activeJourney}
+        activeDistanceMeters={activeDistanceMeters}
+        activeElapsedSeconds={activeElapsedSeconds}
+        savedJourneys={savedJourneys}
+        queuedJourneys={queuedJourneys}
+        selectedJourneyId={displayedJourney?.id ?? null}
+        onStartJourney={async mode => {
+          await startJourney(tripId, mode);
+        }}
+        onPauseJourney={pauseJourney}
+        onResumeJourney={resumeJourney}
+        onSaveJourney={async (title, notes) => {
+          await stopAndSaveJourney(title, notes);
+        }}
+        onDiscardJourney={discardJourney}
+        onSelectJourney={item => {
+          const isSaved = (j: TripJourney | QueuedJourneyItem): j is TripJourney =>
+            'route_geojson' in j;
+          const coords: LngLat[] = isSaved(item)
+            ? item.route_geojson.geometry.coordinates
+            : item.points.map(p => [p.lng, p.lat] as LngLat);
+          setDisplayedJourney({
+            id: isSaved(item) ? item.id : item.uuid,
+            title: item.title,
+            coordinates: coords,
+            distanceMeters: isSaved(item)
+              ? item.distance_meters
+              : item.distanceMeters,
+            durationSeconds: isSaved(item)
+              ? item.duration_seconds
+              : item.durationSeconds,
+          });
+          const bounds = getBoundsFromPoints(coords);
+          if (bounds) {
+            cameraRef.current?.fitBounds(bounds, {
+              padding: { top: 160, right: 55, bottom: 220, left: 55 },
+              duration: 600,
+            });
+          }
+        }}
+        onDeleteJourney={async journeyId => {
+          try {
+            await api.tracking.deleteJourney(tripId, journeyId);
+            if (displayedJourney?.id === journeyId) {
+              setDisplayedJourney(null);
+            }
+            await queryClient.invalidateQueries({
+              queryKey: queryKeys.journeys(tripId),
+            });
+            toast.show('Journey deleted', 'info');
+          } catch (err) {
+            toast.show(errorMessage(err), 'error');
+          }
+        }}
+      />
+
+      <GeofencesSheet
+        visible={geofencesSheetOpen}
+        onClose={() => setGeofencesSheetOpen(false)}
+        geofences={geofences}
+        draftCenter={geofenceDraftCenter}
+        onStartPickOnMap={() => {
+          setGeofencesSheetOpen(false);
+          setPickingGeofenceCenter(true);
+        }}
+        onCreateGeofence={async input => {
+          try {
+            await api.tracking.createGeofence(tripId, input);
+            await queryClient.invalidateQueries({
+              queryKey: queryKeys.tripLocations(tripId),
+            });
+            toast.show(`Safe zone "${input.name}" saved`, 'success');
+          } catch (err) {
+            toast.show(errorMessage(err), 'error');
+          }
+        }}
+        onToggleGeofence={async (fence, isActive) => {
+          try {
+            await api.tracking.updateGeofence(tripId, fence.id, {
+              is_active: isActive,
+            });
+            await queryClient.invalidateQueries({
+              queryKey: queryKeys.tripLocations(tripId),
+            });
+          } catch (err) {
+            toast.show(errorMessage(err), 'error');
+          }
+        }}
+        onDeleteGeofence={async fenceId => {
+          try {
+            await api.tracking.deleteGeofence(tripId, fenceId);
+            await queryClient.invalidateQueries({
+              queryKey: queryKeys.tripLocations(tripId),
+            });
+            toast.show('Geofence deleted', 'info');
+          } catch (err) {
+            toast.show(errorMessage(err), 'error');
+          }
+        }}
+        onFocusGeofence={(fence: TripGeofence) => {
+          flyToPoint(fence.longitude, fence.latitude, 15);
+        }}
+      />
     </View>
   );
 }
@@ -1848,5 +2639,50 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     width: 26,
     elevation: 5,
+  },
+  quickToolsRow: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingVertical: 2,
+  },
+  toolPill: {
+    alignItems: 'center',
+    borderRadius: 999,
+    borderWidth: 1,
+    flexDirection: 'row',
+    gap: 5,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+  },
+  memberPinWrap: {
+    alignItems: 'center',
+    gap: 2,
+  },
+  memberAvatarRing: {
+    borderRadius: 999,
+    borderWidth: 2.5,
+    elevation: 5,
+    padding: 2,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 3,
+  },
+  memberNamePill: {
+    borderRadius: 999,
+    borderWidth: 1,
+    maxWidth: 96,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+  geofenceBadge: {
+    alignItems: 'center',
+    borderRadius: 999,
+    borderWidth: 1.5,
+    flexDirection: 'row',
+    gap: 4,
+    maxWidth: 140,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
   },
 });

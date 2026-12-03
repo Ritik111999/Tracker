@@ -8,6 +8,7 @@ import {
   Mail,
   MessageCircle,
   Pencil,
+  Phone,
   QrCode,
   Share2,
   Trash2,
@@ -44,6 +45,7 @@ import {
 } from '../../components/ui';
 import { formatDisplayDate } from '../../lib/date';
 import { errorMessage } from '../../lib/format';
+import { openMemberDialer } from '../../lib/phone';
 import { useAuth } from '../../providers/AuthProvider';
 import { useToast } from '../../providers/ToastProvider';
 import { useTrips } from '../../providers/TripProvider';
@@ -97,11 +99,13 @@ export function TripMembersScreen({
   const [guestOpen, setGuestOpen] = useState(false);
   const [guestName, setGuestName] = useState('');
   const [guestEmail, setGuestEmail] = useState('');
+  const [guestMobile, setGuestMobile] = useState('');
   const [guestRole, setGuestRole] = useState<'member' | 'admin'>('member');
 
   // Edit member modal state
   const [editingMember, setEditingMember] = useState<TripMember | null>(null);
   const [editName, setEditName] = useState('');
+  const [editMobile, setEditMobile] = useState('');
   const [editRole, setEditRole] = useState<'member' | 'admin'>('member');
 
   const placeholders = useMemo(
@@ -153,6 +157,7 @@ export function TripMembersScreen({
       return api.members.create(tripId, {
         display_name: guestName.trim(),
         email: guestEmail.trim() || null,
+        mobile: guestMobile.trim() || null,
         role: guestRole,
       });
     },
@@ -162,6 +167,7 @@ export function TripMembersScreen({
       setGuestOpen(false);
       setGuestName('');
       setGuestEmail('');
+      setGuestMobile('');
       setGuestRole('member');
       toast.show('Guest member added', 'success');
     },
@@ -175,6 +181,7 @@ export function TripMembersScreen({
       }
       await api.members.update(tripId, editingMember.id, {
         display_name: editName.trim(),
+        mobile: editMobile.trim() || null,
         role: editingMember.role === 'owner' ? undefined : editRole,
       });
     },
@@ -218,14 +225,14 @@ export function TripMembersScreen({
 
   const inviteShareText = (invite: CreatedInvitation) => {
     const tripTitle = trip?.name ?? 'our trip';
-    return `Join "${tripTitle}" on GoaSplit!\n\nCode: ${invite.code}\nLink: ${invite.invite_url}`;
+    return `Join "${tripTitle}" on Tracker!\n\nCode: ${invite.code}\nLink: ${invite.invite_url}`;
   };
 
   const shareNative = async (invite: CreatedInvitation) => {
     try {
       await Share.share({
         message: inviteShareText(invite),
-        title: `Join ${trip?.name ?? 'GoaSplit'}`,
+        title: `Join ${trip?.name ?? 'Tracker'}`,
       });
     } catch {
       // cancelled
@@ -243,7 +250,7 @@ export function TripMembersScreen({
 
   const shareEmail = async (invite: CreatedInvitation) => {
     const subject = encodeURIComponent(
-      `Join ${trip?.name ?? 'our trip'} on GoaSplit`,
+      `Join ${trip?.name ?? 'our trip'} on Tracker`,
     );
     const body = encodeURIComponent(inviteShareText(invite));
     const to = invite.invited_email ? encodeURIComponent(invite.invited_email) : '';
@@ -337,10 +344,15 @@ export function TripMembersScreen({
       ) : (
         <Card style={{ marginBottom: theme.spacing.xl }}>
           {members.map((member, index) => {
+            const memberMobile = member.mobile ?? member.user?.mobile ?? null;
+            const isMe = user?.id != null && member.user_id === user.id;
             const canEditThis =
               canManage &&
               member.role !== 'owner' &&
               (isOwner || member.role === 'member');
+            const subtitle =
+              [member.email, memberMobile].filter(Boolean).join(' · ') ||
+              'Guest · tap for balance';
             return (
               <View key={member.id}>
                 {index > 0 ? <Divider /> : null}
@@ -376,7 +388,7 @@ export function TripMembersScreen({
                       color={theme.colors.textMuted}
                       numberOfLines={1}
                     >
-                      {member.email ?? 'Guest · tap for balance'}
+                      {subtitle}
                     </AppText>
                   </View>
                   <View style={{ alignItems: 'flex-end', gap: 4 }}>
@@ -393,6 +405,21 @@ export function TripMembersScreen({
                       ) : null}
                     </View>
                   </View>
+                  {!isMe && memberMobile ? (
+                    <IconButton
+                      accessibilityLabel={`Call ${member.display_name}`}
+                      icon={Phone}
+                      size={16}
+                      variant="soft"
+                      onPress={() =>
+                        openMemberDialer(
+                          member.display_name,
+                          memberMobile,
+                          msg => toast.show(msg, 'error'),
+                        )
+                      }
+                    />
+                  ) : null}
                   {canEditThis ? (
                     <IconButton
                       accessibilityLabel={`Manage ${member.display_name}`}
@@ -402,6 +429,7 @@ export function TripMembersScreen({
                       onPress={() => {
                         setEditingMember(member);
                         setEditName(member.display_name);
+                        setEditMobile(memberMobile ?? '');
                         setEditRole(
                           member.role === 'admin' ? 'admin' : 'member',
                         );
@@ -632,6 +660,13 @@ export function TripMembersScreen({
             keyboardType="email-address"
             autoCapitalize="none"
           />
+          <Input
+            label="Phone number (optional)"
+            placeholder="+91 98765 43210"
+            value={guestMobile}
+            onChangeText={setGuestMobile}
+            keyboardType="phone-pad"
+          />
           <SegmentedControl
             options={ROLE_OPTIONS}
             value={guestRole}
@@ -658,6 +693,13 @@ export function TripMembersScreen({
             value={editName}
             onChangeText={setEditName}
             required
+          />
+          <Input
+            label="Phone number (optional)"
+            placeholder="+91 98765 43210"
+            value={editMobile}
+            onChangeText={setEditMobile}
+            keyboardType="phone-pad"
           />
           <View style={{ gap: 6 }}>
             <AppText variant="smallStrong">Role</AppText>

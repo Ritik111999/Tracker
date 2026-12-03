@@ -63,4 +63,8 @@ export const queryKeys = {
   unreadNotifications: ['notifications', 'unreadCount'] as const,
   exchangeRates: (params?: object) =>
     ['exchangeRates', params ?? {}] as const,
+  journeys: (tripId: number) => ['tracking', tripId, 'journeys'] as const,
+  tripLocations: (tripId: number) => ['tracking', tripId, 'locations'] as const,
+  geofences: (tripId: number) => ['tracking', tripId, 'geofences'] as const,
+  incomingLocationAlerts: ['tracking', 'incomingAlerts'] as const,
 } as const;

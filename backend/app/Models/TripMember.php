@@ -9,7 +9,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class TripMember extends Model
 {
     protected $fillable = [
-        'trip_id', 'user_id', 'display_name', 'email', 'role', 'status',
+        'trip_id', 'user_id', 'display_name', 'email', 'mobile', 'role', 'status',
         'is_placeholder', 'joined_at', 'invited_by',
     ];
 
@@ -48,9 +48,19 @@ class TripMember extends Model
         return $this->hasMany(Settlement::class, 'to_member_id');
     }
 
+    public function location(): \Illuminate\Database\Eloquent\Relations\HasOne
+    {
+        return $this->hasOne(TripMemberLocation::class, 'member_id');
+    }
+
     public function getDisplayNameAttribute($value): string
     {
         return $this->user?->name ?: $value;
+    }
+
+    public function contactMobile(): ?string
+    {
+        return $this->mobile ?: $this->user?->mobile;
     }
 
     public function getAvatarUrlAttribute(): ?string

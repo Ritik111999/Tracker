@@ -165,11 +165,15 @@ class TripService
             throw ValidationException::withMessages(['email' => 'This person is already a member of the trip.']);
         }
 
+        $mobile = isset($data['mobile']) ? trim((string) $data['mobile']) : null;
+        $mobile = $mobile !== '' ? $mobile : null;
+
         $member = TripMember::create([
             'trip_id' => $trip->id,
             'user_id' => null,
             'display_name' => $name,
             'email' => $email,
+            'mobile' => $mobile,
             'role' => $role,
             'status' => 'active',
             'is_placeholder' => true,
@@ -194,7 +198,7 @@ class TripService
             throw ValidationException::withMessages(['role' => 'The trip owner role cannot be changed.']);
         }
 
-        $before = $member->only(['display_name', 'role', 'status']);
+        $before = $member->only(['display_name', 'mobile', 'role', 'status']);
 
         if (isset($data['display_name'])) {
             $name = trim((string) $data['display_name']);
@@ -202,6 +206,10 @@ class TripService
                 throw ValidationException::withMessages(['display_name' => 'Enter the member name.']);
             }
             $member->display_name = $name;
+        }
+        if (array_key_exists('mobile', $data)) {
+            $mobile = isset($data['mobile']) ? trim((string) $data['mobile']) : null;
+            $member->mobile = ($mobile !== null && $mobile !== '') ? $mobile : null;
         }
         if (isset($data['role']) && ! $member->isOwner()) {
             if (! in_array($data['role'], ['member', 'admin'], true)) {
@@ -222,7 +230,7 @@ class TripService
 
         $this->activity->log($trip, $actor, 'member.updated', $member, [
             'before' => $before,
-            'after' => $member->only(['display_name', 'role', 'status']),
+            'after' => $member->only(['display_name', 'mobile', 'role', 'status']),
         ]);
 
         return $member;

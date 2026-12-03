@@ -29,7 +29,7 @@ export function Avatar({ name, uri, size = 40 }: AvatarProps) {
     [theme.colors.warningSoft, theme.colors.warning],
     [theme.colors.dangerSoft, theme.colors.danger],
   ];
-  const seed = [...(name ?? 'GoaSplit')].reduce(
+  const seed = [...(name ?? 'Tracker')].reduce(
     (sum, character) => sum + character.charCodeAt(0),
     0,
   );

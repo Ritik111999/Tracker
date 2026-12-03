@@ -80,6 +80,7 @@ export interface MemberUser {
   id: number;
   name: string;
   email?: string;
+  mobile?: string | null;
   avatar_url: string | null;
   upi_id?: string | null;
 }
@@ -90,6 +91,7 @@ export interface TripMember {
   user_id: number | null;
   display_name: string;
   email: string | null;
+  mobile?: string | null;
   role: Role;
   status: MemberStatus;
   is_placeholder: boolean;
@@ -356,6 +358,7 @@ export interface MemberDetailResponse {
     id: number;
     display_name: string;
     user_id: number | null;
+    mobile?: string | null;
     avatar_url: string | null;
     role: Role;
     status: MemberStatus;
@@ -978,4 +981,106 @@ export interface LocalFile {
   name: string;
   type: string;
   size?: number;
+}
+
+export type JourneyMode = 'driving' | 'bike' | 'walking';
+
+export interface JourneyPoint {
+  lng: number;
+  lat: number;
+  recorded_at?: string | null;
+}
+
+export interface TripJourney {
+  id: number;
+  uuid: string;
+  trip_id: number;
+  created_by_member_id: number;
+  creator: {
+    id: number;
+    display_name: string;
+    avatar_url: string | null;
+  } | null;
+  title: string;
+  notes: string | null;
+  mode: JourneyMode;
+  distance_meters: number;
+  duration_seconds: number;
+  points_count: number;
+  route_geojson: {
+    type: 'Feature';
+    geometry: {
+      type: 'LineString';
+      coordinates: Array<[number, number]>;
+    };
+    properties?: {
+      timestamps?: Array<string | null>;
+    };
+  };
+  started_at: string | null;
+  ended_at: string | null;
+  created_at: string | null;
+}
+
+export interface TripMemberLocation {
+  member_id: number;
+  user_id: number | null;
+  display_name: string;
+  mobile?: string | null;
+  avatar_url: string | null;
+  role: string;
+  is_placeholder: boolean;
+  is_sharing: boolean;
+  latitude: number | null;
+  longitude: number | null;
+  accuracy_meters: number | null;
+  heading: number | null;
+  speed_mps: number | null;
+  recorded_at: string | null;
+}
+
+export interface TripGeofence {
+  id: number;
+  uuid: string;
+  trip_id: number;
+  created_by_member_id: number;
+  name: string;
+  latitude: number;
+  longitude: number;
+  radius_meters: number;
+  notify_on_enter: boolean;
+  notify_on_exit: boolean;
+  is_active: boolean;
+  created_at: string | null;
+}
+
+export interface TripLocationAlert {
+  id: number;
+  uuid: string;
+  trip_id: number;
+  trip_name: string | null;
+  triggered_by_member_id: number;
+  triggered_by: {
+    id: number;
+    display_name: string;
+    avatar_url: string | null;
+  } | null;
+  target_member_id: number;
+  target_member: {
+    id: number;
+    display_name: string;
+    avatar_url: string | null;
+  } | null;
+  alert_type: string;
+  message: string | null;
+  status: 'ringing' | 'acknowledged' | 'cancelled';
+  acknowledged_at: string | null;
+  resolved_at: string | null;
+  created_at: string | null;
+}
+
+export interface TripLocationsSnapshot {
+  members: TripMemberLocation[];
+  geofences: TripGeofence[];
+  alerts: TripLocationAlert[];
 }

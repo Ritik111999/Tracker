@@ -95,7 +95,7 @@ function errorText(
   }
 
   if (statusOf(error) === 0) {
-    return 'Cannot reach GoaSplit. Check your connection and try again.';
+    return 'Cannot reach Tracker. Check your connection and try again.';
   }
 
   if (body?.message) {

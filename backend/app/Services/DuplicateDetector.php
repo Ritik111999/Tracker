@@ -12,10 +12,11 @@ class DuplicateDetector
 {
     public function find(Trip $trip, array $data, ?int $excludeExpenseId = null): array
     {
-        $amount = (int) ($data['base_amount_minor'] ?? 0);
-        $date = Carbon::parse($data['transaction_date'] ?? now());
-        $merchant = $this->normalize($data['merchant_name'] ?? '');
-        $invoice = $this->normalize($data['invoice_number'] ?? '');
+        $attrs = is_array($data['attributes'] ?? null) ? $data['attributes'] : $data;
+        $amount = (int) ($attrs['base_amount_minor'] ?? 0);
+        $date = Carbon::parse($attrs['transaction_date'] ?? now());
+        $merchant = $this->normalize($attrs['merchant_name'] ?? '');
+        $invoice = $this->normalize($attrs['invoice_number'] ?? '');
 
         $hashes = collect($data['receipt_hashes'] ?? []);
         if (! empty($data['receipt_ids'])) {

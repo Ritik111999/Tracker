@@ -58,6 +58,7 @@ class BalanceController extends Controller
             abort(404);
         }
 
+        $member->loadMissing('user');
         $detail = $this->balances->memberDetail($trip, $member);
 
         return response()->json([
@@ -66,6 +67,7 @@ class BalanceController extends Controller
                 'id' => $detail['member']->id,
                 'display_name' => $detail['member']->display_name,
                 'user_id' => $detail['member']->user_id,
+                'mobile' => $detail['member']->contactMobile(),
                 'avatar_url' => $detail['member']->avatar_url,
                 'role' => $detail['member']->role,
                 'status' => $detail['member']->status,

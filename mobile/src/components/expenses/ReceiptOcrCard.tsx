@@ -272,8 +272,16 @@ export function ReceiptOcrCard({
               </AppText>
             </View>
             <Badge
-              label={`Parser match ${Math.round(
-                (parsed.confidence?.grand_total ?? 0) * 100,
+              label={`Parser match ${Math.min(
+                100,
+                Math.max(
+                  0,
+                  Math.round(
+                    (parsed.confidence?.grand_total ?? 0) <= 1
+                      ? (parsed.confidence?.grand_total ?? 0) * 100
+                      : (parsed.confidence?.grand_total ?? 0),
+                  ),
+                ),
               )}%`}
               tone="info"
             />

@@ -58,6 +58,10 @@ import type {
   SyncPullResponse,
   ThemeMode,
   Trip,
+  TripGeofence,
+  TripJourney,
+  TripLocationAlert,
+  TripLocationsSnapshot,
   TripMember,
   TripStatus,
   User,
@@ -137,11 +141,13 @@ export interface TripListParams {
 export interface MemberInput {
   display_name: string;
   email?: string | null;
+  mobile?: string | null;
   role?: Exclude<Role, 'owner'>;
 }
 
 export interface MemberUpdateInput {
   display_name?: string;
+  mobile?: string | null;
   role?: Exclude<Role, 'owner'>;
   status?: MemberStatus;
 }
@@ -954,6 +960,117 @@ export const api = {
       get<SyncPullResponse>('/sync/pull', {
         params: since ? { since } : undefined,
       }),
+  },
+
+  tracking: {
+    listJourneys: (tripId: number) =>
+      get<{ data: TripJourney[] }>(`/trips/${tripId}/journeys`).then(
+        body => body.data,
+      ),
+    saveJourney: (
+      tripId: number,
+      input: {
+        uuid?: string;
+        title: string;
+        notes?: string | null;
+        mode: 'driving' | 'bike' | 'walking';
+        distance_meters?: number;
+        duration_seconds?: number;
+        started_at?: string;
+        ended_at?: string;
+        points: Array<{ lng: number; lat: number; recorded_at?: string | null }>;
+      },
+    ) => postResource<TripJourney>(`/trips/${tripId}/journeys`, input),
+    deleteJourney: (tripId: number, journeyId: number) =>
+      del<{ message: string }>(`/trips/${tripId}/journeys/${journeyId}`),
+
+    locations: (tripId: number) =>
+      get<TripLocationsSnapshot>(`/trips/${tripId}/locations`),
+    updateMyLocation: (
+      tripId: number,
+      input: {
+        is_sharing?: boolean;
+        latitude?: number | null;
+        longitude?: number | null;
+        accuracy_meters?: number | null;
+        heading?: number | null;
+        speed_mps?: number | null;
+        recorded_at?: string | null;
+      },
+    ) =>
+      post<{
+        location: {
+          member_id: number;
+          is_sharing: boolean;
+          latitude: number | null;
+          longitude: number | null;
+          recorded_at: string | null;
+        };
+        geofence_transitions: Array<{
+          geofence_id: number;
+          geofence_name: string;
+          event: 'entered' | 'exited';
+          distance_meters: number;
+        }>;
+      }>(`/trips/${tripId}/locations/me`, input),
+
+    listGeofences: (tripId: number) =>
+      get<{ data: TripGeofence[] }>(`/trips/${tripId}/geofences`).then(
+        body => body.data,
+      ),
+    createGeofence: (
+      tripId: number,
+      input: {
+        name: string;
+        latitude: number;
+        longitude: number;
+        radius_meters: number;
+        notify_on_enter?: boolean;
+        notify_on_exit?: boolean;
+      },
+    ) => postResource<TripGeofence>(`/trips/${tripId}/geofences`, input),
+    updateGeofence: (
+      tripId: number,
+      geofenceId: number,
+      input: Partial<{
+        name: string;
+        latitude: number;
+        longitude: number;
+        radius_meters: number;
+        notify_on_enter: boolean;
+        notify_on_exit: boolean;
+        is_active: boolean;
+      }>,
+    ) =>
+      patchResource<TripGeofence>(
+        `/trips/${tripId}/geofences/${geofenceId}`,
+        input,
+      ),
+    deleteGeofence: (tripId: number, geofenceId: number) =>
+      del<{ message: string }>(`/trips/${tripId}/geofences/${geofenceId}`),
+
+    incomingAlerts: () =>
+      get<{ data: TripLocationAlert[] }>('/location-alerts/incoming').then(
+        body => body.data,
+      ),
+    triggerAlert: (tripId: number, memberId: number, message?: string) =>
+      postResource<TripLocationAlert>(
+        `/trips/${tripId}/members/${memberId}/alert`,
+        message ? { message } : {},
+      ),
+    acknowledgeAlert: (
+      tripId: number,
+      alertId: number,
+      coords?: { latitude: number; longitude: number },
+    ) =>
+      postResource<TripLocationAlert>(
+        `/trips/${tripId}/location-alerts/${alertId}/acknowledge`,
+        coords ?? {},
+      ),
+    cancelAlert: (tripId: number, alertId: number) =>
+      postResource<TripLocationAlert>(
+        `/trips/${tripId}/location-alerts/${alertId}/cancel`,
+      ),
   },
 } as const;
 

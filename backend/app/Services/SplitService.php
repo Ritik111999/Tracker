@@ -334,7 +334,9 @@ class SplitService
                 $memberAmounts = [$memberIds[0] => $lineTotal];
             }
 
-            if ($itemMethod === 'exact') {
+            if ($itemMethod === 'individual') {
+                $itemAllocation = $memberAmounts;
+            } elseif ($itemMethod === 'exact') {
                 if (array_sum($memberAmounts) !== $lineTotal) {
                     $this->fail('items', 'Item exact amounts must equal the item line total.');
                 }

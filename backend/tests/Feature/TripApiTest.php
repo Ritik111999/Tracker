@@ -173,4 +173,55 @@ class TripApiTest extends TestCase
 
         $this->assertSoftDeleted('trips', ['id' => $trip->id]);
     }
+
+    public function test_member_phone_numbers_are_stored_and_exposed_across_endpoints(): void
+    {
+        $owner = User::factory()->create(['mobile' => '+919820011001']);
+        $friend = User::factory()->create(['mobile' => '+919820011002']);
+        $trip = $this->createTrip($owner);
+
+        TripMember::create([
+            'trip_id' => $trip->id,
+            'user_id' => $friend->id,
+            'display_name' => $friend->name,
+            'email' => $friend->email,
+            'role' => 'member',
+            'status' => 'active',
+            'is_placeholder' => false,
+            'joined_at' => now(),
+        ]);
+
+        $guest = $this->actingAs($owner)
+            ->postJson('/api/v1/trips/'.$trip->id.'/members', [
+                'display_name' => 'Rohan Guest',
+                'mobile' => '+919820099999',
+            ])
+            ->assertCreated()
+            ->assertJsonPath('data.mobile', '+919820099999');
+
+        $guestId = $guest->json('data.id');
+
+        $this->actingAs($owner)
+            ->patchJson('/api/v1/trips/'.$trip->id.'/members/'.$guestId, [
+                'mobile' => '+919820088888',
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.mobile', '+919820088888');
+
+        $this->actingAs($owner)
+            ->getJson('/api/v1/trips/'.$trip->id.'/members')
+            ->assertOk()
+            ->assertJsonFragment(['display_name' => $friend->name, 'mobile' => '+919820011002'])
+            ->assertJsonFragment(['display_name' => 'Rohan Guest', 'mobile' => '+919820088888']);
+
+        $this->actingAs($owner)
+            ->getJson('/api/v1/trips/'.$trip->id.'/balances/members/'.$guestId)
+            ->assertOk()
+            ->assertJsonPath('member.mobile', '+919820088888');
+
+        $this->actingAs($owner)
+            ->getJson('/api/v1/trips/'.$trip->id.'/locations')
+            ->assertOk()
+            ->assertJsonFragment(['display_name' => $friend->name, 'mobile' => '+919820011002']);
+    }
 }

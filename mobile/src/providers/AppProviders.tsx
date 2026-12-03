@@ -8,6 +8,7 @@ import { AuthProvider } from './AuthProvider';
 import { OfflineQueueProvider } from './OfflineQueueProvider';
 import { QueryProvider } from './QueryProvider';
 import { ToastProvider } from './ToastProvider';
+import { TrackingProvider } from './TrackingProvider';
 import { TripProvider } from './TripProvider';
 
 function ThemedStatusBar() {
@@ -28,8 +29,10 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
               <ToastProvider>
                 <TripProvider>
                   <OfflineQueueProvider>
-                    <ThemedStatusBar />
-                    {children}
+                    <TrackingProvider>
+                      <ThemedStatusBar />
+                      {children}
+                    </TrackingProvider>
                   </OfflineQueueProvider>
                 </TripProvider>
               </ToastProvider>

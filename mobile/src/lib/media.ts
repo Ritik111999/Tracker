@@ -14,7 +14,7 @@ async function ensureCameraPermission(): Promise<boolean> {
     PermissionsAndroid.PERMISSIONS.CAMERA,
     {
       title: 'Camera permission',
-      message: 'GoaSplit needs camera access to capture receipts and photos.',
+      message: 'Tracker needs camera access to capture receipts and photos.',
       buttonPositive: 'Allow',
       buttonNegative: 'Deny',
     },

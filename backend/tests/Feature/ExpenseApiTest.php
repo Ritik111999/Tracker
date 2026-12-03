@@ -263,6 +263,23 @@ class ExpenseApiTest extends TestCase
             ->assertJsonPath('data.version', 2);
     }
 
+    public function test_duplicate_expense_triggers_409_warning_unless_allowed(): void
+    {
+        $payload = $this->expensePayload();
+        $this->actingAs($this->owner)
+            ->postJson('/api/v1/trips/'.$this->trip->id.'/expenses', $payload)
+            ->assertCreated();
+
+        $this->actingAs($this->owner)
+            ->postJson('/api/v1/trips/'.$this->trip->id.'/expenses', $payload)
+            ->assertStatus(409);
+
+        $this->actingAs($this->owner)
+            ->postJson('/api/v1/trips/'.$this->trip->id.'/expenses', array_merge($payload, ['allow_duplicate' => true]))
+            ->assertCreated()
+            ->assertJsonPath('data.duplicate_override', true);
+    }
+
     public function test_deleting_and_restoring_an_expense_keeps_an_audit_trail(): void
     {
         $id = $this->actingAs($this->owner)

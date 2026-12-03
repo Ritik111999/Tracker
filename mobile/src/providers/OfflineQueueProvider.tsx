@@ -321,11 +321,15 @@ export function OfflineQueueProvider({
         files.map(file => persistQueuedFile(userId, file)),
       );
 
+      const id = newUuid();
       const item: QueuedExpense = {
-        id: newUuid(),
+        id,
         kind: 'expense',
         tripId,
-        payload,
+        payload: {
+          ...payload,
+          client_uuid: payload.client_uuid ?? id,
+        },
         files: storedFiles,
         idempotencyKey: newIdempotencyKey(),
         createdAt: new Date().toISOString(),

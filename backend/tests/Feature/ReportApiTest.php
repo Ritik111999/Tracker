@@ -74,4 +74,20 @@ class ReportApiTest extends TestCase
             ->getJson('/api/v1/trips/'.$trip->id.'/reports/summary')
             ->assertForbidden();
     }
+
+    public function test_csv_export_neutralizes_spreadsheet_formula_injection(): void
+    {
+        [$trip, $members, $users] = $this->makeTripWithMembers();
+        [$owner] = $users;
+        [$ownerMember, $friendMember] = $members;
+
+        $this->createEqualExpense($trip, $owner, $ownerMember, [$ownerMember, $friendMember], 10000, "=CMD|' /C calc'!A0");
+
+        $csv = $this->actingAs($owner)
+            ->get('/api/v1/trips/'.$trip->id.'/reports/export.csv')
+            ->assertOk()
+            ->streamedContent();
+
+        $this->assertStringContainsString("'=CMD", $csv);
+    }
 }

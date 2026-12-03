@@ -458,7 +458,7 @@ export async function searchPlacesOnline(
     const response = await fetch(url, {
       signal: controller.signal,
       headers: {
-        'User-Agent': 'GoaSplitMobile/1.0',
+        'User-Agent': 'TrackerMobile/1.0',
         Accept: 'application/json',
       },
     });

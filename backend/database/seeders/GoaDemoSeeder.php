@@ -35,11 +35,11 @@ class GoaDemoSeeder extends Seeder
         $password = Hash::make('password123');
 
         $friends = [
-            ['name' => 'Test User', 'email' => 'test@example.com', 'upi_id' => 'testuser@okaxis'],
-            ['name' => 'Aarav Mehta', 'email' => 'aarav@goasplit.test', 'upi_id' => 'aarav@okhdfcbank'],
-            ['name' => 'Diya Nair', 'email' => 'diya@goasplit.test', 'upi_id' => 'diya@okicici'],
-            ['name' => 'Kabir Rao', 'email' => 'kabir@goasplit.test', 'upi_id' => 'kabir@ybl'],
-            ['name' => 'Meera Joshi', 'email' => 'meera@goasplit.test', 'upi_id' => 'meera@oksbi'],
+            ['name' => 'Test User', 'email' => 'test@example.com', 'mobile' => '+919820011001', 'upi_id' => 'testuser@okaxis'],
+            ['name' => 'Aarav Mehta', 'email' => 'aarav@goasplit.test', 'mobile' => '+919820011002', 'upi_id' => 'aarav@okhdfcbank'],
+            ['name' => 'Diya Nair', 'email' => 'diya@goasplit.test', 'mobile' => '+919820011003', 'upi_id' => 'diya@okicici'],
+            ['name' => 'Kabir Rao', 'email' => 'kabir@goasplit.test', 'mobile' => '+919820011004', 'upi_id' => 'kabir@ybl'],
+            ['name' => 'Meera Joshi', 'email' => 'meera@goasplit.test', 'mobile' => '+919820011005', 'upi_id' => 'meera@oksbi'],
         ];
 
         $users = [];
@@ -49,6 +49,7 @@ class GoaDemoSeeder extends Seeder
                 [
                     'name' => $friend['name'],
                     'password' => $password,
+                    'mobile' => $friend['mobile'],
                     'upi_id' => $friend['upi_id'],
                     'preferred_currency' => 'INR',
                     'timezone' => 'Asia/Kolkata',

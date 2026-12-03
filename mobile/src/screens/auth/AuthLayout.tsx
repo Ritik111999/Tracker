@@ -9,6 +9,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import appIcon from '../../assets/app-icon.png';
+import { APP_NAME } from '../../config';
 import { AppText } from '../../components/ui';
 import { useTheme } from '../../theme/ThemeProvider';
 
@@ -59,7 +60,7 @@ export function AuthLayout({
               width: 40,
             }}
           />
-          <AppText variant="heading">GoaSplit</AppText>
+          <AppText variant="heading">{APP_NAME}</AppText>
         </View>
 
         <AppText variant="display" style={{ marginBottom: theme.spacing.xs }}>

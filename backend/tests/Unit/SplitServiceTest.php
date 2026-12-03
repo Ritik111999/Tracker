@@ -117,4 +117,40 @@ class SplitServiceTest extends TestCase
         $this->assertSame(118000, array_sum(array_column($result['splits'], 'amount_minor')));
         $this->assertSame(118000, (int) collect($result['items'])->sum('line_total_minor') + 8000);
     }
+
+    public function test_itemized_split_handles_individual_and_equal_items_with_gst(): void
+    {
+        $result = $this->splits->compute('itemized', 110000, [
+            ['member_id' => 1],
+            ['member_id' => 2],
+            ['member_id' => 3],
+        ], [
+            'items' => [
+                [
+                    'name' => 'Shared Pizza',
+                    'quantity' => 1,
+                    'unit_price_minor' => 60000,
+                    'split_method' => 'equal',
+                    'members' => [['member_id' => 1], ['member_id' => 2], ['member_id' => 3]],
+                ],
+                [
+                    'name' => 'Personal Meal',
+                    'quantity' => 1,
+                    'unit_price_minor' => 40000,
+                    'split_method' => 'individual',
+                    'members' => [['member_id' => 2]],
+                ],
+            ],
+            'additional_charges' => [
+                ['type' => 'cgst', 'amount_minor' => 5000, 'distribution' => 'proportional'],
+                ['type' => 'sgst', 'amount_minor' => 5000, 'distribution' => 'proportional'],
+            ],
+        ]);
+
+        $amounts = collect($result['splits'])->pluck('amount_minor', 'member_id')->all();
+        $this->assertSame(22000, $amounts[1]);
+        $this->assertSame(66000, $amounts[2]);
+        $this->assertSame(22000, $amounts[3]);
+        $this->assertSame(110000, array_sum($amounts));
+    }
 }
