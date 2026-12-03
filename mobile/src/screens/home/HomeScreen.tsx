@@ -15,6 +15,7 @@ import {
   Image as ImageIcon,
   MapPin,
   Plus,
+  Scale,
   Settings,
   UsersRound,
   Wallet,
@@ -453,6 +454,36 @@ export function HomeScreen() {
                 </View>
               </LinearGradient>
 
+              {activeTrip.effective_status === 'completed' ? (
+                <Card
+                  tone="primary"
+                  style={{
+                    alignItems: 'center',
+                    flexDirection: 'row',
+                    gap: theme.spacing.md,
+                    justifyContent: 'space-between',
+                    marginBottom: theme.spacing.md,
+                  }}
+                >
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <AppText variant="bodyStrong">Trip ended</AppText>
+                    <AppText variant="small" color={theme.colors.textMuted}>
+                      See everyone&apos;s share and who pays whom
+                    </AppText>
+                  </View>
+                  <Button
+                    icon={Scale}
+                    label="View share"
+                    size="sm"
+                    onPress={() =>
+                      navigation.navigate('ViewShare', {
+                        tripId: activeTrip.id,
+                      })
+                    }
+                  />
+                </Card>
+              ) : null}
+
               <View
                 style={{
                   flexDirection: 'row',
@@ -654,6 +685,38 @@ export function HomeScreen() {
                   );
                 })}
               </View>
+
+              <Card
+                onPress={() =>
+                  navigation.navigate('OfflineMap', { tripId: activeTrip.id })
+                }
+                style={{
+                  alignItems: 'center',
+                  flexDirection: 'row',
+                  gap: theme.spacing.md,
+                  marginBottom: theme.spacing.md,
+                }}
+              >
+                <View
+                  style={{
+                    alignItems: 'center',
+                    backgroundColor: theme.colors.infoSoft,
+                    borderRadius: theme.radii.md,
+                    height: 40,
+                    justifyContent: 'center',
+                    width: 40,
+                  }}
+                >
+                  <MapPin color={theme.colors.info} size={20} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <AppText variant="bodyStrong">Offline trip map</AppText>
+                  <AppText variant="small" color={theme.colors.textMuted}>
+                    Download India/Goa maps, view pins &amp; routes offline
+                  </AppText>
+                </View>
+                <Badge label="Map" tone="info" />
+              </Card>
 
               {dashboard.suggestions.length > 0 ? (
                 <Card

@@ -9,11 +9,12 @@ import {
   HandCoins,
   Image as ImageIcon,
   QrCode,
+  Scale,
   Share2,
   Trash2,
 } from 'lucide-react-native';
-import React, { useEffect, useMemo, useState } from 'react';
-import { Image, Linking, Share, View } from 'react-native';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Image, Linking, Pressable, Share, View } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
 
 import { api } from '../../api/endpoints';
@@ -27,6 +28,7 @@ import {
   Button,
   Card,
   DateField,
+  Divider,
   IconButton,
   Input,
   Screen,
@@ -85,10 +87,17 @@ export function SettleUpScreen({
   const [qrOpen, setQrOpen] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [initialized, setInitialized] = useState(false);
+  const [prefilledFromSuggestions, setPrefilledFromSuggestions] = useState(false);
+  const autoSplitAttemptedRef = useRef(false);
 
   const membersQuery = useQuery({
     queryKey: queryKeys.members(tripId),
     queryFn: () => api.members.list(tripId),
+  });
+
+  const balancesQuery = useQuery({
+    queryKey: queryKeys.balances(tripId),
+    queryFn: () => api.balances.get(tripId),
   });
 
   const members = useMemo(
@@ -96,19 +105,129 @@ export function SettleUpScreen({
     [membersQuery.data],
   );
 
+  const myMember = useMemo(
+    () => members.find(member => member.user_id === user?.id) ?? null,
+    [members, user?.id],
+  );
+
+  const canSplitTrip =
+    (myMember?.role === 'owner' ||
+      myMember?.role === 'admin' ||
+      trip?.my_role === 'owner' ||
+      trip?.my_role === 'admin') &&
+    !trip?.is_read_only &&
+    isOnline;
+
+  const balances = balancesQuery.data?.balances;
+  const suggestions = useMemo(
+    () => balances?.suggestions ?? [],
+    [balances?.suggestions],
+  );
+  const totalSpentMinor = balances?.totals.total_spent_minor ?? 0;
+  const unsplitEqualCount = balances?.totals.unsplit_equal_expenses_count ?? 0;
+  const activeMemberIds = useMemo(
+    () => new Set(members.map(member => member.id)),
+    [members],
+  );
+  const activeBalanceMembers = useMemo(
+    () =>
+      (balances?.members ?? []).filter(
+        member => member.status === 'active' || activeMemberIds.has(member.member_id),
+      ),
+    [activeMemberIds, balances?.members],
+  );
+
+  const splitEquallyMutation = useMutation({
+    mutationFn: (includeAll: boolean) => api.balances.splitEqually(tripId, includeAll),
+    onSuccess: data => {
+      queryClient.setQueryData(queryKeys.balances(tripId), data);
+      queryClient.invalidateQueries({ queryKey: queryKeys.dashboard(tripId) });
+      queryClient.invalidateQueries({ queryKey: ['expenses', tripId] });
+      queryClient.invalidateQueries({ queryKey: ['expense', tripId] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.reports.all(tripId) });
+      setPrefilledFromSuggestions(false);
+      if (data.updated_count > 0) {
+        toast.show(
+          `Split ${data.updated_count} expense${data.updated_count === 1 ? '' : 's'} equally across ${members.length} members`,
+          'success',
+        );
+      }
+    },
+    onError: err => {
+      toast.show(errorMessage(err), 'error');
+    },
+  });
+
+  useEffect(() => {
+    if (
+      amountMinor ||
+      autoSplitAttemptedRef.current ||
+      !balancesQuery.isSuccess ||
+      !canSplitTrip ||
+      members.length < 2 ||
+      totalSpentMinor <= 0 ||
+      unsplitEqualCount <= 0 ||
+      suggestions.length > 0
+    ) {
+      return;
+    }
+
+    autoSplitAttemptedRef.current = true;
+    splitEquallyMutation.mutate(false);
+  }, [
+    amountMinor,
+    balancesQuery.isSuccess,
+    canSplitTrip,
+    members.length,
+    splitEquallyMutation,
+    suggestions.length,
+    totalSpentMinor,
+    unsplitEqualCount,
+  ]);
+
+  useEffect(() => {
+    if (
+      amountMinor ||
+      prefilledFromSuggestions ||
+      suggestions.length === 0 ||
+      members.length === 0
+    ) {
+      return;
+    }
+
+    const preferred =
+      suggestions.find(
+        item =>
+          item.from_member_id === myMember?.id ||
+          item.to_member_id === myMember?.id,
+      ) ?? suggestions[0];
+
+    setFromId(preferred.from_member_id);
+    setToId(preferred.to_member_id);
+    setAmount(minorToDecimal(preferred.amount_minor, currency));
+    setInitialized(true);
+    setPrefilledFromSuggestions(true);
+  }, [
+    amountMinor,
+    currency,
+    members.length,
+    myMember?.id,
+    prefilledFromSuggestions,
+    suggestions,
+  ]);
+
   useEffect(() => {
     if (initialized || members.length === 0) {
       return;
     }
-    const mine = members.find(member => member.user_id === user?.id);
-    const defaultFrom = fromId ?? mine?.id ?? members[0].id;
+    const defaultFrom = fromId ?? myMember?.id ?? members[0].id;
     setFromId(defaultFrom);
     setToId(
       current =>
         current ?? members.find(member => member.id !== defaultFrom)?.id ?? null,
     );
     setInitialized(true);
-  }, [fromId, initialized, members, user?.id]);
+  }, [fromId, initialized, members, myMember?.id]);
 
   const toMember = members.find(m => m.id === toId) ?? null;
   const fromMember = members.find(m => m.id === fromId) ?? null;
@@ -280,10 +399,160 @@ export function SettleUpScreen({
         {!isOnline ? <Badge label="Offline" tone="warning" /> : null}
       </View>
 
-      {membersQuery.isPending ? (
+      {membersQuery.isPending || splitEquallyMutation.isPending ? (
         <Skeleton height={220} radius={theme.radii.lg} />
       ) : (
         <>
+          {totalSpentMinor > 0 && members.length >= 2 && balances ? (
+            <Card style={{ gap: theme.spacing.sm, marginBottom: theme.spacing.lg }}>
+              <View
+                style={{
+                  alignItems: 'center',
+                  flexDirection: 'row',
+                  justifyContent: 'space-between',
+                }}
+              >
+                <View style={{ alignItems: 'center', flexDirection: 'row', gap: 6 }}>
+                  <Scale color={theme.colors.primary} size={18} />
+                  <AppText variant="subheading">Trip expense split</AppText>
+                </View>
+                <Badge label={`${members.length} members`} tone="info" />
+              </View>
+
+              <AppText variant="small" color={theme.colors.textMuted}>
+                Total spent {formatMinor(totalSpentMinor, currency)} · ~
+                {formatMinor(Math.round(totalSpentMinor / members.length), currency)}{' '}
+                per member
+              </AppText>
+
+              <Divider />
+
+              <View style={{ gap: 6 }}>
+                {activeBalanceMembers.map(member => {
+                  const net = member.net_minor;
+                  const netText =
+                    Math.abs(net) < 1
+                      ? 'Settled'
+                      : net > 0
+                        ? `Gets ${formatMinor(net, currency)}`
+                        : `Owes ${formatMinor(-net, currency)}`;
+                  const netColor =
+                    Math.abs(net) < 1
+                      ? theme.colors.textMuted
+                      : net > 0
+                        ? theme.colors.success
+                        : theme.colors.danger;
+
+                  return (
+                    <View
+                      key={member.member_id}
+                      style={{
+                        alignItems: 'center',
+                        flexDirection: 'row',
+                        justifyContent: 'space-between',
+                        gap: theme.spacing.sm,
+                      }}
+                    >
+                      <View style={{ flex: 1 }}>
+                        <AppText variant="bodyStrong" numberOfLines={1}>
+                          {member.display_name}
+                          {member.is_placeholder ? ' (Guest)' : ''}
+                        </AppText>
+                        <AppText variant="caption" color={theme.colors.textMuted}>
+                          Paid {formatMinor(member.paid_minor, currency)} · Share{' '}
+                          {formatMinor(member.share_minor, currency)}
+                        </AppText>
+                      </View>
+                      <AppText variant="smallStrong" color={netColor}>
+                        {netText}
+                      </AppText>
+                    </View>
+                  );
+                })}
+              </View>
+
+              {suggestions.length > 0 ? (
+                <>
+                  <Divider />
+                  <AppText variant="smallStrong">Suggested transfers</AppText>
+                  <View style={{ gap: theme.spacing.xs }}>
+                    {suggestions.map((item, idx) => {
+                      const selected =
+                        fromId === item.from_member_id &&
+                        toId === item.to_member_id &&
+                        parsedAmountMinor === item.amount_minor;
+
+                      return (
+                        <Pressable
+                          key={`${item.from_member_id}-${item.to_member_id}-${idx}`}
+                          accessibilityRole="button"
+                          onPress={() => {
+                            setFromId(item.from_member_id);
+                            setToId(item.to_member_id);
+                            setAmount(
+                              minorToDecimal(item.amount_minor, currency),
+                            );
+                          }}
+                          style={({ pressed }) => [
+                            {
+                              alignItems: 'center',
+                              backgroundColor: selected
+                                ? theme.colors.primarySoft
+                                : theme.colors.surfaceMuted,
+                              borderColor: selected
+                                ? theme.colors.primary
+                                : 'transparent',
+                              borderRadius: theme.radii.sm,
+                              borderWidth: 1,
+                              flexDirection: 'row',
+                              justifyContent: 'space-between',
+                              opacity: pressed ? 0.75 : 1,
+                              paddingHorizontal: theme.spacing.sm,
+                              paddingVertical: theme.spacing.xs,
+                            },
+                          ]}
+                        >
+                          <AppText
+                            variant="smallStrong"
+                            numberOfLines={1}
+                            style={{ flex: 1 }}
+                          >
+                            {item.from?.display_name ?? 'Member'} →{' '}
+                            {item.to?.display_name ?? 'Member'}
+                          </AppText>
+                          <AppText
+                            variant="smallStrong"
+                            color={theme.colors.primary}
+                          >
+                            {formatMinor(item.amount_minor, currency)}
+                          </AppText>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </>
+              ) : null}
+
+              {canSplitTrip && unsplitEqualCount > 0 ? (
+                <Button
+                  label={`Include all ${members.length} members in ${unsplitEqualCount} equal expense${unsplitEqualCount === 1 ? '' : 's'}`}
+                  size="sm"
+                  variant="soft"
+                  loading={splitEquallyMutation.isPending}
+                  onPress={() => splitEquallyMutation.mutate(false)}
+                />
+              ) : canSplitTrip && suggestions.length === 0 ? (
+                <Button
+                  label={`Split ${formatMinor(totalSpentMinor, currency)} equally across ${members.length} members`}
+                  size="sm"
+                  variant="soft"
+                  loading={splitEquallyMutation.isPending}
+                  onPress={() => splitEquallyMutation.mutate(true)}
+                />
+              ) : null}
+            </Card>
+          ) : null}
+
           <Card style={{ gap: theme.spacing.md, marginBottom: theme.spacing.lg }}>
             <SelectField
               label="From"

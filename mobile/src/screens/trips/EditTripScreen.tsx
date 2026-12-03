@@ -1,7 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, CopyPlus, MapPin, Plane } from 'lucide-react-native';
+import {
+  ArrowLeft,
+  CopyPlus,
+  Lock,
+  LockOpen,
+  MapPin,
+  Plane,
+  Scale,
+} from 'lucide-react-native';
 import React, { useEffect, useState } from 'react';
-import { View } from 'react-native';
+import { Alert, View } from 'react-native';
 
 import { api } from '../../api/endpoints';
 import { queryKeys } from '../../api/queryKeys';
@@ -26,6 +34,10 @@ import {
   parseAmountToMinor,
   SUPPORTED_CURRENCIES,
 } from '../../lib/money';
+import {
+  closeTripWithSplit,
+  invalidateTripSummaryQueries,
+} from '../../lib/trips';
 import { useToast } from '../../providers/ToastProvider';
 import { useTheme } from '../../theme/ThemeProvider';
 import type { AppScreenProps } from '../../navigation/types';
@@ -120,6 +132,27 @@ export function EditTripScreen({
     onError: error => toast.show(errorMessage(error), 'error'),
   });
 
+  const endTripMutation = useMutation({
+    mutationFn: () => closeTripWithSplit(tripId),
+    onSuccess: () => {
+      invalidateTripSummaryQueries(queryClient, tripId);
+      toast.show('Trip ended', 'success');
+      navigation.replace('ViewShare', { tripId });
+    },
+    onError: error => toast.show(errorMessage(error), 'error'),
+  });
+
+  const reopenMutation = useMutation({
+    mutationFn: () => api.trips.reopen(tripId),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.trips.all });
+      queryClient.invalidateQueries({ queryKey: queryKeys.trips.detail(tripId) });
+      queryClient.invalidateQueries({ queryKey: queryKeys.dashboard(tripId) });
+      toast.show('Trip reopened', 'success');
+    },
+    onError: error => toast.show(errorMessage(error), 'error'),
+  });
+
   if (tripQuery.isPending) {
     return <LoadingView message="Loading trip..." />;
   }
@@ -136,6 +169,8 @@ export function EditTripScreen({
   }
 
   const hasExpenses = (trip.expenses_count ?? 0) > 0;
+  const isOwner = trip.my_role === 'owner';
+  const isAdmin = isOwner || trip.my_role === 'admin';
 
   return (
     <Screen scroll>
@@ -258,6 +293,44 @@ export function EditTripScreen({
           }
           fullWidth
         />
+        <Button
+          icon={Scale}
+          label="View everyone's share"
+          variant="soft"
+          onPress={() => navigation.navigate('ViewShare', { tripId })}
+          fullWidth
+        />
+        {!trip.is_read_only && isAdmin ? (
+          <Button
+            icon={Lock}
+            label="End trip"
+            variant="outline"
+            loading={endTripMutation.isPending}
+            onPress={() =>
+              Alert.alert(
+                'End trip?',
+                "This marks the trip completed and opens everyone's share summary. You can reopen it anytime.",
+                [
+                  { text: 'Cancel', style: 'cancel' },
+                  {
+                    text: 'End trip',
+                    onPress: () => endTripMutation.mutate(),
+                  },
+                ],
+              )
+            }
+            fullWidth
+          />
+        ) : trip.closed_at && isOwner && !trip.archived_at ? (
+          <Button
+            icon={LockOpen}
+            label="Reopen trip"
+            variant="outline"
+            loading={reopenMutation.isPending}
+            onPress={() => reopenMutation.mutate()}
+            fullWidth
+          />
+        ) : null}
       </View>
     </Screen>
   );

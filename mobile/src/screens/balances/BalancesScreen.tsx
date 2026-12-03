@@ -112,6 +112,25 @@ export function BalancesScreen() {
     onError: err => toast.show(errorMessage(err), 'error'),
   });
 
+  const splitEquallyMutation = useMutation({
+    mutationFn: (includeAll: boolean) =>
+      api.balances.splitEqually(tripId as number, includeAll),
+    onSuccess: data => {
+      queryClient.setQueryData(queryKeys.balances(tripId as number), data);
+      invalidateAll();
+      queryClient.invalidateQueries({ queryKey: ['expenses', tripId] });
+      queryClient.invalidateQueries({ queryKey: ['expense', tripId] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.reports.all(tripId as number) });
+      toast.show(
+        data.updated_count > 0
+          ? `Split ${data.updated_count} expense${data.updated_count === 1 ? '' : 's'} equally across active members`
+          : 'All equal expenses already include active members',
+        'success',
+      );
+    },
+    onError: err => toast.show(errorMessage(err), 'error'),
+  });
+
   if (tripsLoading) {
     return <LoadingView message="Loading balances..." />;
   }
@@ -135,6 +154,11 @@ export function BalancesScreen() {
     debtMode === 'simplified'
       ? balancesQuery.data?.balances.suggestions ?? []
       : balancesQuery.data?.balances.pairwise ?? [];
+  const unsplitEqualCount =
+    balancesQuery.data?.balances.totals.unsplit_equal_expenses_count ?? 0;
+  const canSplitTrip =
+    (activeTrip.my_role === 'owner' || activeTrip.my_role === 'admin') &&
+    !activeTrip.is_read_only;
 
   return (
     <Screen
@@ -196,6 +220,24 @@ export function BalancesScreen() {
         />
       ) : (
         <>
+          {canSplitTrip && unsplitEqualCount > 0 ? (
+            <Card tone="warning" style={{ gap: theme.spacing.sm, marginBottom: theme.spacing.lg }}>
+              <AppText variant="subheading">
+                Added members not in past splits
+              </AppText>
+              <AppText variant="small" color={theme.colors.textMuted}>
+                {unsplitEqualCount} equal expense{unsplitEqualCount === 1 ? '' : 's'}{' '}
+                can be updated to include all active trip members.
+              </AppText>
+              <Button
+                icon={Sparkles}
+                label="Split equally with all members"
+                size="sm"
+                loading={splitEquallyMutation.isPending}
+                onPress={() => splitEquallyMutation.mutate(false)}
+              />
+            </Card>
+          ) : null}
           {pendingList.length > 0 ? (
             <>
               <SectionHeader

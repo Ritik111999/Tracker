@@ -60,6 +60,10 @@ import {
   parseAmountToMinor,
   SUPPORTED_CURRENCIES,
 } from '../../lib/money';
+import {
+  registerLocationPickListener,
+  toCoord,
+} from '../../lib/offlineMaps';
 import { computeClientSplit } from '../../lib/splitCalculator';
 import { useAuth } from '../../providers/AuthProvider';
 import { useOfflineQueue } from '../../providers/OfflineQueueProvider';
@@ -110,6 +114,8 @@ export function ExpenseFormScreen({
   const [time, setTime] = useState('');
   const [merchantName, setMerchantName] = useState('');
   const [locationName, setLocationName] = useState('');
+  const [latitude, setLatitude] = useState<number | null>(null);
+  const [longitude, setLongitude] = useState<number | null>(null);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('upi');
   const [notes, setNotes] = useState('');
   const [tagsText, setTagsText] = useState('');
@@ -237,6 +243,8 @@ export function ExpenseFormScreen({
     setTime(expense.transaction_time ?? '');
     setMerchantName(expense.merchant_name ?? '');
     setLocationName(expense.location_name ?? '');
+    setLatitude(toCoord(expense.latitude));
+    setLongitude(toCoord(expense.longitude));
     setPaymentMethod(expense.payment_method);
     setNotes(expense.notes ?? '');
     setTagsText((expense.tags ?? []).join(', '));
@@ -598,6 +606,8 @@ export function ExpenseFormScreen({
       transaction_time: time.trim() || null,
       merchant_name: merchantName.trim() || null,
       location_name: locationName.trim() || null,
+      latitude,
+      longitude,
       payment_method: paymentMethod,
       split_method: splitMethod,
       category_id: categoryId > 0 ? categoryId : null,
@@ -930,6 +940,57 @@ export function ExpenseFormScreen({
                   onChangeText={setLocationName}
                   leftAccessory={<MapPin color={theme.colors.textSubtle} size={17} />}
                 />
+                <View
+                  style={{
+                    alignItems: 'center',
+                    flexDirection: 'row',
+                    gap: theme.spacing.xs,
+                  }}
+                >
+                  <Button
+                    icon={MapPin}
+                    label={
+                      latitude !== null && longitude !== null
+                        ? `Pinned (${latitude.toFixed(3)}, ${longitude.toFixed(3)})`
+                        : 'Pick on offline map'
+                    }
+                    size="sm"
+                    variant="soft"
+                    onPress={() => {
+                      if (!tripId) return;
+                      const key = `expense-loc-${Date.now()}`;
+                      const unsubscribe = registerLocationPickListener(
+                        key,
+                        picked => {
+                          setLocationName(picked.locationName);
+                          setLatitude(picked.latitude);
+                          setLongitude(picked.longitude);
+                          setShowMoreDetails(true);
+                          unsubscribe();
+                        },
+                      );
+                      navigation.navigate('OfflineMap', {
+                        tripId,
+                        pickKey: key,
+                        initialLocationName: locationName,
+                        initialLatitude: latitude,
+                        initialLongitude: longitude,
+                      });
+                    }}
+                    style={{ flex: 1 }}
+                  />
+                  {latitude !== null && longitude !== null ? (
+                    <Button
+                      label="Clear pin"
+                      size="sm"
+                      variant="ghost"
+                      onPress={() => {
+                        setLatitude(null);
+                        setLongitude(null);
+                      }}
+                    />
+                  ) : null}
+                </View>
                 <Input
                   label="Time (HH:MM)"
                   placeholder="20:30"

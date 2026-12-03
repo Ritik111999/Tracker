@@ -37,6 +37,10 @@ import {
 import { formatDisplayDate } from '../../lib/date';
 import { errorMessage } from '../../lib/format';
 import { formatMinor } from '../../lib/money';
+import {
+  closeTripWithSplit,
+  invalidateTripSummaryQueries,
+} from '../../lib/trips';
 import { useOfflineQueue } from '../../providers/OfflineQueueProvider';
 import { useToast } from '../../providers/ToastProvider';
 import { useTrips } from '../../providers/TripProvider';
@@ -85,11 +89,11 @@ export function ReportsScreen({
   });
 
   const closeMutation = useMutation({
-    mutationFn: () => api.trips.close(tripId),
+    mutationFn: () => closeTripWithSplit(tripId),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: queryKeys.trips.all });
-      queryClient.invalidateQueries({ queryKey: queryKeys.trips.detail(tripId) });
+      invalidateTripSummaryQueries(queryClient, tripId);
       toast.show('Trip marked completed', 'success');
+      navigation.replace('ViewShare', { tripId });
     },
     onError: err => toast.show(errorMessage(err), 'error'),
   });

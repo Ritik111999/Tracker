@@ -334,6 +334,7 @@ export interface Balances {
     settlements_confirmed_minor: number;
     total_spent_minor: number;
     net_sum_minor: number;
+    unsplit_equal_expenses_count?: number;
   };
   pairwise: DebtSuggestion[];
   suggestions: DebtSuggestion[];
@@ -343,6 +344,10 @@ export interface BalancesResponse {
   currency: string;
   balances: Balances;
   generated_at: string;
+}
+
+export interface SplitEquallyResponse extends BalancesResponse {
+  updated_count: number;
 }
 
 export interface MemberDetailResponse {
@@ -882,6 +887,8 @@ export interface ExpensePayload {
   subcategory_id?: number | null;
   merchant_name?: string | null;
   location_name?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
   amount_minor: number;
   currency?: string;
   exchange_rate?: number | string;

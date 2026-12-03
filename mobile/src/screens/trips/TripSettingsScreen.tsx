@@ -9,8 +9,10 @@ import {
   History,
   Lock,
   LockOpen,
+  MapPin,
   Pencil,
   Repeat,
+  Scale,
   ShieldAlert,
   Tags,
   Trash2,
@@ -36,6 +38,10 @@ import {
 } from '../../components/ui';
 import { formatDateRange } from '../../lib/date';
 import { errorMessage } from '../../lib/format';
+import {
+  closeTripWithSplit,
+  invalidateTripSummaryQueries,
+} from '../../lib/trips';
 import { useToast } from '../../providers/ToastProvider';
 import { useTheme } from '../../theme/ThemeProvider';
 import type { AppScreenProps } from '../../navigation/types';
@@ -58,17 +64,14 @@ export function TripSettingsScreen({
   const isOwner = trip?.my_role === 'owner';
   const isAdmin = isOwner || trip?.my_role === 'admin';
 
-  const invalidate = () => {
-    queryClient.invalidateQueries({ queryKey: queryKeys.trips.all });
-    queryClient.invalidateQueries({ queryKey: queryKeys.trips.detail(tripId) });
-    queryClient.invalidateQueries({ queryKey: queryKeys.dashboard(tripId) });
-  };
+  const invalidate = () => invalidateTripSummaryQueries(queryClient, tripId);
 
   const closeMutation = useMutation({
-    mutationFn: () => api.trips.close(tripId),
+    mutationFn: () => closeTripWithSplit(tripId),
     onSuccess: () => {
       invalidate();
       toast.show('Trip marked completed', 'success');
+      navigation.navigate('ViewShare', { tripId });
     },
     onError: error => toast.show(errorMessage(error), 'error'),
   });
@@ -181,6 +184,20 @@ export function TripSettingsScreen({
           title="Personal expenses"
           subtitle="Private expenses excluded from group debt"
           onPress={() => navigation.navigate('PersonalExpenses', { tripId })}
+        />
+        <Divider verticalSpace={theme.spacing.xs} />
+        <ListRow
+          leading={<MapPin color={theme.colors.info} size={19} />}
+          title="Offline map & regions"
+          subtitle="Download street tiles & explore expense pins offline"
+          onPress={() => navigation.navigate('OfflineMap', { tripId })}
+        />
+        <Divider verticalSpace={theme.spacing.xs} />
+        <ListRow
+          leading={<Scale color={theme.colors.primary} size={19} />}
+          title="View everyone's share"
+          subtitle="Per-member spend, shares & who pays whom"
+          onPress={() => navigation.navigate('ViewShare', { tripId })}
         />
         <Divider verticalSpace={theme.spacing.xs} />
         <ListRow

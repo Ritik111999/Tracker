@@ -52,6 +52,7 @@ import type {
   Role,
   SavedSplitGroup,
   Settlement,
+  SplitEquallyResponse,
   SplitMethod,
   SplitPreview,
   SyncPullResponse,
@@ -593,6 +594,10 @@ export const api = {
   balances: {
     get: (tripId: number) =>
       get<BalancesResponse>(`/trips/${tripId}/balances`),
+    splitEqually: (tripId: number, includeAll = false) =>
+      post<SplitEquallyResponse>(`/trips/${tripId}/balances/split-equally`, {
+        include_all: includeAll,
+      }),
     member: (tripId: number, memberId: number) =>
       get<MemberDetailResponse>(
         `/trips/${tripId}/balances/members/${memberId}`,

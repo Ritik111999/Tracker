@@ -36,6 +36,15 @@ export type AppStackParamList = {
       }
     | undefined;
   EditTrip: { tripId: number };
+  ViewShare: { tripId: number };
+  OfflineMap: {
+    tripId: number;
+    focusExpenseId?: number;
+    pickKey?: string;
+    initialLocationName?: string;
+    initialLatitude?: number | null;
+    initialLongitude?: number | null;
+  };
   TripMembers: { tripId: number };
   MemberDetails: { tripId: number; memberId: number };
   TripSettings: { tripId: number };

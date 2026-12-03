@@ -23,9 +23,11 @@ import { CreateTripScreen } from '../screens/trips/CreateTripScreen';
 import { EditTripScreen } from '../screens/trips/EditTripScreen';
 import { JoinTripScreen } from '../screens/trips/JoinTripScreen';
 import { MemberDetailsScreen } from '../screens/trips/MemberDetailsScreen';
+import { OfflineMapScreen } from '../screens/trips/OfflineMapScreen';
 import { TripMembersScreen } from '../screens/trips/TripMembersScreen';
 import { TripPickerScreen } from '../screens/trips/TripPickerScreen';
 import { TripSettingsScreen } from '../screens/trips/TripSettingsScreen';
+import { ViewShareScreen } from '../screens/trips/ViewShareScreen';
 import { MainTabs } from './MainTabs';
 import type { AppStackParamList } from './types';
 
@@ -50,6 +52,8 @@ export function AppNavigator() {
         options={{ presentation: 'modal' }}
       />
       <Stack.Screen name="EditTrip" component={EditTripScreen} />
+      <Stack.Screen name="ViewShare" component={ViewShareScreen} />
+      <Stack.Screen name="OfflineMap" component={OfflineMapScreen} />
       <Stack.Screen name="TripSettings" component={TripSettingsScreen} />
       <Stack.Screen name="Categories" component={CategoriesScreen} />
       <Stack.Screen

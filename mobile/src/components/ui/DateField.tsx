@@ -1,9 +1,9 @@
 import DateTimePicker, {
-  type DateTimePickerEvent,
+  DateTimePickerAndroid,
 } from '@react-native-community/datetimepicker';
 import { CalendarDays, Clock } from 'lucide-react-native';
 import React, { useState } from 'react';
-import { Platform, Pressable, View } from 'react-native';
+import { Keyboard, Platform, Pressable, View } from 'react-native';
 
 import { format, parse } from 'date-fns';
 
@@ -63,13 +63,6 @@ export function DateField({
         ? formatTime(value)
         : '';
 
-  const handleOpen = () => {
-    setDraft(
-      mode === 'date' ? parseIsoDate(value) ?? new Date() : parseTime(value),
-    );
-    setOpen(true);
-  };
-
   const apply = (date: Date) => {
     onChange(
       mode === 'date'
@@ -79,21 +72,28 @@ export function DateField({
     setOpen(false);
   };
 
-  const handleChange = (event: DateTimePickerEvent, date?: Date) => {
-    if (event.type === 'dismissed') {
-      setOpen(false);
-      return;
-    }
-
-    if (!date) {
-      return;
-    }
+  const handleOpen = () => {
+    Keyboard.dismiss();
+    const initialDate =
+      mode === 'date' ? parseIsoDate(value) ?? new Date() : parseTime(value);
 
     if (Platform.OS === 'android') {
-      apply(date);
-    } else {
-      setDraft(date);
+      DateTimePickerAndroid.open({
+        value: initialDate,
+        mode,
+        display: 'default',
+        onValueChange: (_event, date) => {
+          apply(date);
+        },
+        onDismiss: () => {
+          setOpen(false);
+        },
+      });
+      return;
     }
+
+    setDraft(initialDate);
+    setOpen(true);
   };
 
   const Icon = mode === 'date' ? CalendarDays : Clock;
@@ -158,12 +158,12 @@ export function DateField({
           {helper}
         </AppText>
       ) : null}
-      <BottomSheet
-        visible={open}
-        onClose={() => setOpen(false)}
-        title={mode === 'date' ? 'Choose date' : 'Choose time'}
-        footer={
-          Platform.OS === 'ios' ? (
+      {Platform.OS === 'ios' ? (
+        <BottomSheet
+          visible={open}
+          onClose={() => setOpen(false)}
+          title={mode === 'date' ? 'Choose date' : 'Choose time'}
+          footer={
             <View style={{ flexDirection: 'row', gap: 10 }}>
               <Button
                 label="Cancel"
@@ -177,17 +177,20 @@ export function DateField({
                 style={{ flex: 1 }}
               />
             </View>
-          ) : undefined
-        }
-      >
-        <DateTimePicker
-          display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-          mode={mode}
-          onChange={handleChange}
-          themeVariant={theme.scheme}
-          value={draft}
-        />
-      </BottomSheet>
+          }
+        >
+          {open ? (
+            <DateTimePicker
+              display="spinner"
+              mode={mode}
+              onDismiss={() => setOpen(false)}
+              onValueChange={(_event, date) => setDraft(date)}
+              themeVariant={theme.scheme}
+              value={draft}
+            />
+          ) : null}
+        </BottomSheet>
+      ) : null}
     </View>
   );
 }

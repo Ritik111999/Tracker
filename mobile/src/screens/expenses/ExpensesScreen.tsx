@@ -4,6 +4,7 @@ import { format, parseISO } from 'date-fns';
 import {
   Filter,
   Image as ImageIcon,
+  MapPin,
   ReceiptText,
   UserCheck,
 } from 'lucide-react-native';
@@ -199,6 +200,16 @@ export function ExpensesScreen() {
             </AppText>
           </View>
           <View style={{ flexDirection: 'row', gap: theme.spacing.xs }}>
+            <IconButton
+              accessibilityLabel="Trip map"
+              icon={MapPin}
+              variant="soft"
+              onPress={() =>
+                navigation.navigate('OfflineMap', {
+                  tripId: activeTrip.id,
+                })
+              }
+            />
             <IconButton
               accessibilityLabel="Personal expenses"
               icon={UserCheck}

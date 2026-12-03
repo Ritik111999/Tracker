@@ -94,6 +94,56 @@ jest.mock('react-native-qrcode-svg', () => {
   };
 });
 
+jest.mock('@maplibre/maplibre-react-native', () => {
+  const React = require('react');
+  const { View } = require('react-native');
+  const Mock = props => React.createElement(View, props, props.children);
+
+  return {
+    __esModule: true,
+    Map: React.forwardRef((props, _ref) =>
+      React.createElement(View, props, props.children),
+    ),
+    Camera: React.forwardRef((props, _ref) =>
+      React.createElement(View, props, props.children),
+    ),
+    Marker: Mock,
+    ViewAnnotation: Mock,
+    Callout: Mock,
+    UserLocation: Mock,
+    GeoJSONSource: Mock,
+    Layer: Mock,
+    OfflineManager: {
+      createPack: jest.fn(async () => ({
+        id: 'mock-pack',
+        bounds: [73.65, 14.88, 74.36, 15.82],
+        metadata: {},
+        status: jest.fn(async () => ({
+          id: 'mock-pack',
+          state: 'complete',
+          percentage: 100,
+          completedResourceCount: 0,
+          completedResourceSize: 0,
+          completedTileCount: 0,
+          completedTileSize: 0,
+          requiredResourceCount: 0,
+        })),
+      })),
+      getPacks: jest.fn(async () => []),
+      deletePack: jest.fn(async () => undefined),
+      invalidatePack: jest.fn(async () => undefined),
+      setTileCountLimit: jest.fn(),
+      setMaximumAmbientCacheSize: jest.fn(async () => undefined),
+      removeListener: jest.fn(),
+    },
+    LocationManager: {
+      start: jest.fn(),
+      stop: jest.fn(),
+      getCurrentPosition: jest.fn(async () => undefined),
+    },
+  };
+});
+
 jest.mock('@react-native-community/datetimepicker', () => {
   const React = require('react');
   const { View } = require('react-native');
@@ -101,6 +151,10 @@ jest.mock('@react-native-community/datetimepicker', () => {
   return {
     __esModule: true,
     default: props => React.createElement(View, props),
+    DateTimePickerAndroid: {
+      open: jest.fn(),
+      dismiss: jest.fn(async () => true),
+    },
   };
 });
 

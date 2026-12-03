@@ -1,3 +1,8 @@
+import {
+  Camera as MapCamera,
+  Map as OfflineMapView,
+  Marker as MapMarker,
+} from '@maplibre/maplibre-react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
@@ -42,6 +47,7 @@ import { formatDisplayDate, todayIso } from '../../lib/date';
 import { errorMessage } from '../../lib/format';
 import { categoryIcon } from '../../lib/icons';
 import { formatMinor, parseAmountToMinor } from '../../lib/money';
+import { OFFLINE_MAP_STYLE, toCoord } from '../../lib/offlineMaps';
 import { useAuth } from '../../providers/AuthProvider';
 import { useToast } from '../../providers/ToastProvider';
 import { useTheme } from '../../theme/ThemeProvider';
@@ -385,6 +391,88 @@ export function ExpenseDetailsScreen({
           </View>
         ) : null}
       </Card>
+
+      {(() => {
+        const lat = toCoord(expense.latitude);
+        const lng = toCoord(expense.longitude);
+        if (lat === null || lng === null) {
+          return null;
+        }
+        return (
+          <Card style={{ gap: theme.spacing.sm, marginBottom: theme.spacing.md }}>
+            <View
+              style={{
+                alignItems: 'center',
+                flexDirection: 'row',
+                justifyContent: 'space-between',
+              }}
+            >
+              <View style={{ alignItems: 'center', flexDirection: 'row', gap: 6, flex: 1 }}>
+                <MapPin color={theme.colors.primary} size={16} />
+                <AppText variant="smallStrong" numberOfLines={1}>
+                  {expense.location_name || 'Expense location'}
+                </AppText>
+              </View>
+              <Button
+                label="Open map"
+                size="sm"
+                variant="soft"
+                onPress={() =>
+                  navigation.navigate('OfflineMap', {
+                    tripId,
+                    focusExpenseId: expense.id,
+                  })
+                }
+              />
+            </View>
+            <View
+              style={{
+                borderRadius: theme.radii.md,
+                height: 150,
+                overflow: 'hidden',
+              }}
+            >
+              <OfflineMapView
+                androidView="texture"
+                attribution={false}
+                compass={false}
+                dragPan={false}
+                logo={false}
+                mapStyle={OFFLINE_MAP_STYLE}
+                onPress={() =>
+                  navigation.navigate('OfflineMap', {
+                    tripId,
+                    focusExpenseId: expense.id,
+                  })
+                }
+                scaleBar={false}
+                style={{ flex: 1 }}
+                touchZoom={false}
+              >
+                <MapCamera
+                  initialViewState={{ center: [lng, lat], zoom: 14 }}
+                />
+                <MapMarker id={`detail-${expense.id}`} lngLat={[lng, lat]}>
+                  <View
+                    style={{
+                      alignItems: 'center',
+                      backgroundColor: theme.colors.primary,
+                      borderColor: '#FFFFFF',
+                      borderRadius: 999,
+                      borderWidth: 2,
+                      height: 28,
+                      justifyContent: 'center',
+                      width: 28,
+                    }}
+                  >
+                    <MapPin color="#FFFFFF" size={14} />
+                  </View>
+                </MapMarker>
+              </OfflineMapView>
+            </View>
+          </Card>
+        );
+      })()}
 
       {expense.notes ? (
         <Card style={{ marginBottom: theme.spacing.md }}>
